@@ -147,7 +147,7 @@ test("own src/ graph is acyclic and scrubEnvironment strips credential keys", ()
   const env = scrubEnvironment({
     PATH: "/usr/bin",
     HOME: "/tmp/home",
-    META_API_KEY: "dummy-value",
+    DEEPSEEK_API_KEY: "dummy-value",
     GITHUB_TOKEN: "dummy-value",
     DB_PASSWORD: "dummy-value",
   });
@@ -164,11 +164,10 @@ test("runOpenBotSelfCheck passes end-to-end and exercises live rulite-mcp when i
     });
     assert.equal(report.passed, true, JSON.stringify(report.gates, null, 2));
     assert.equal(report.project, "openbot");
-    assert.equal(report.llmProvider.provider, "meta-model-api");
-    assert.equal(report.llmProvider.default_model, "muse-ember-1.1");
-    assert.equal(report.llmProvider.base_url, "https://api.meta.ai/v1");
-    assert.equal(report.llmProvider.max_output_tokens, 262_144);
-    assert.equal(report.llmProvider.omit_json_object_response_format, true);
+    assert.equal(report.llmProvider.provider, "deepseek");
+    assert.equal(report.llmProvider.default_model, "deepseek-flash");
+    assert.equal(report.llmProvider.base_url, "https://api.deepseek.com/v1");
+    assert.equal(report.llmProvider.max_output_tokens, 65_536);
 
     const bin = resolveRuliteBinaryPath();
     if (bin) {

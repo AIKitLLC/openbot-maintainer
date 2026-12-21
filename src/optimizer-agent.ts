@@ -16,7 +16,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type { MetaMuseClient } from "./meta-muse-client.ts";
+import type { DeepSeekFlashClient } from "./deepseek-flash-client.ts";
 import type { RulCodegraphClient } from "./rul-codegraph-client.ts";
 import type { SandboxedWorkspaceTools } from "./workspace-tools.ts";
 
@@ -48,7 +48,7 @@ export interface OptimizerRunOptions {
   maxTurns?: number;
   maxActionsPerTurn?: number;
   requireTurn1BlastRadius?: boolean;
-  llm: Pick<MetaMuseClient, "complete">;
+  llm: Pick<DeepSeekFlashClient, "complete">;
   workspace: SandboxedWorkspaceTools;
   codegraph?: RulCodegraphClient | null;
 }

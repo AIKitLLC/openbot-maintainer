@@ -22,10 +22,10 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
+  DEEPSEEK_MAX_OUTPUT_TOKENS,
+  DeepSeekFlashClient,
   EXTENDED_GATE_IDS,
   FORK_REPO,
-  META_MAX_OUTPUT_TOKENS,
-  MetaMuseClient,
   OPENBOT_CUSTOM_GATE_IDS,
   OSM_MCP_TOOL_NAMES,
   SandboxedWorkspaceTools,
@@ -35,7 +35,7 @@ import {
   appendLesson,
   distillLesson,
   handleMcpRequest,
-  resolveMetaMuseConfig,
+  resolveDeepSeekFlashConfig,
   reviewForkPr,
   runOptimizerAgent,
 } from "../src/index.ts";
@@ -111,7 +111,7 @@ test("SandboxedWorkspaceTools enforces 9 tools, protected hubs, secret blocking,
   }
 });
 
-test("MetaMuseClient uses muse-ember-1.1 -> 1.0, max_tokens 262144, omits response_format, and falls back to OpenRouter", async () => {
+test("DeepSeekFlashClient uses deepseek-flash, honors overrides, and falls back to OpenRouter", async () => {
   const seenBodies: Array<Record<string, unknown>> = [];
   const seenPaths: string[] = [];
 
@@ -124,7 +124,7 @@ test("MetaMuseClient uses muse-ember-1.1 -> 1.0, max_tokens 262144, omits respon
     req.on("end", () => {
       const body = JSON.parse(raw) as Record<string, unknown>;
       seenBodies.push(body);
-      if (body.model === "muse-ember-1.1" || body.model === "muse-ember-1.0") {
+      if (body.model === "deepseek-flash") {
         res.writeHead(503, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "unavailable" }));
         return;
@@ -143,22 +143,27 @@ test("MetaMuseClient uses muse-ember-1.1 -> 1.0, max_tokens 262144, omits respon
   const baseUrl = `http://127.0.0.1:${addr.port}`;
 
   try {
-    const cfg = resolveMetaMuseConfig({
-      OSM_META_BASE_URL: baseUrl,
-      META_API_KEY: "test-meta-placeholder",
+    const cfg = resolveDeepSeekFlashConfig({
+      DEEPSEEK_BASE_URL: baseUrl,
+      DEEPSEEK_API_KEY: "test-ds-placeholder",
       OPENROUTER_BASE_URL: baseUrl,
       OPENROUTER_API_KEY: "test-or-placeholder",
     });
-    const client = new MetaMuseClient(cfg, { timeoutMs: 5000 });
+    const client = new DeepSeekFlashClient(cfg, { timeoutMs: 5000 });
     const resp = await client.complete({ system: "sys", user: "usr" });
     assert.equal(resp.provider, "openrouter-free");
-    assert.equal(resp.attempts, 3);
-    assert.equal(seenBodies[0].model, "muse-ember-1.1");
-    assert.equal(seenBodies[0].max_tokens, META_MAX_OUTPUT_TOKENS);
-    assert.equal("response_format" in seenBodies[0], false);
-    assert.equal(seenBodies[1].model, "muse-ember-1.0");
-    assert.equal("response_format" in seenBodies[1], false);
+    assert.equal(resp.attempts, 2);
+    assert.equal(seenBodies[0].model, "deepseek-flash");
+    assert.equal(seenBodies[0].max_tokens, DEEPSEEK_MAX_OUTPUT_TOKENS);
     assert.equal(seenPaths[0], "/chat/completions");
+
+    const custom = resolveDeepSeekFlashConfig({
+      OSM_DEEPSEEK_BASE_URL: baseUrl,
+      OSM_DEEPSEEK_MODEL: "deepseek-flash-v2",
+      DEEPSEEK_API_KEY: "test-ds-placeholder",
+    });
+    assert.equal(custom.baseUrl, baseUrl);
+    assert.equal(custom.defaultModel, "deepseek-flash-v2");
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

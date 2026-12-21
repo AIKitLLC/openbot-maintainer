@@ -83,29 +83,30 @@ export type {
 } from "./self-rebuild-loop.ts";
 
 export {
+  DEEPSEEK_API_KEY_ENVS,
+  DEEPSEEK_BASE_URL_ENV,
+  DEEPSEEK_DEFAULT_BASE_URL,
+  DEEPSEEK_DEFAULT_MODEL,
+  DEEPSEEK_DEFAULT_MODEL_CHAIN,
+  DEEPSEEK_MAX_OUTPUT_TOKENS,
+  DEEPSEEK_MODEL_ENV,
+  DEEPSEEK_PROVIDER_NAME,
+  DeepSeekFlashClient,
+  DeepSeekFlashError,
   GEMINI_DEFAULT_BASE_URL,
   GEMINI_DEFAULT_MODEL,
-  META_API_KEY_ENVS,
-  META_DEFAULT_BASE_URL,
-  META_DEFAULT_MODEL,
-  META_DEFAULT_MODEL_CHAIN,
-  META_MAX_OUTPUT_TOKENS,
-  META_MODELS_ENV,
-  META_PROVIDER_NAME,
-  MetaMuseClient,
-  MetaMuseError,
   OPENROUTER_DEFAULT_BASE_URL,
   OPENROUTER_DEFAULT_MODEL,
-  isAllowedMetaBaseUrl,
-  resolveMetaMuseConfig,
-  summarizeMetaMuseReadiness,
-} from "./meta-muse-client.ts";
+  isAllowedLlmBaseUrl,
+  resolveDeepSeekFlashConfig,
+  summarizeDeepSeekFlashReadiness,
+} from "./deepseek-flash-client.ts";
 export type {
-  MetaCompletionRequest,
-  MetaCompletionResponse,
-  MetaMuseConfig,
-  MetaMuseReadiness,
-} from "./meta-muse-client.ts";
+  DeepSeekCompletionRequest,
+  DeepSeekCompletionResponse,
+  DeepSeekFlashConfig,
+  DeepSeekFlashReadiness,
+} from "./deepseek-flash-client.ts";
 
 export {
   OPENBOT_PROTECTED_HUB_PREFIXES,

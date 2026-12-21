@@ -14,28 +14,28 @@
  * limitations under the License.
  */
 
-export const META_PROVIDER_NAME = "meta-model-api";
-export const META_DEFAULT_BASE_URL = "https://api.meta.ai/v1";
-export const META_DEFAULT_MODEL = "muse-ember-1.1";
-export const META_DEFAULT_MODEL_CHAIN = ["muse-ember-1.1", "muse-ember-1.0"] as const;
-export const META_API_KEY_ENVS = ["META_API_KEY", "MODEL_API_KEY"] as const;
-export const META_MODELS_ENV = "OSM_META_MODELS";
-export const META_MAX_OUTPUT_TOKENS = 262_144;
+export const DEEPSEEK_PROVIDER_NAME = "deepseek";
+export const DEEPSEEK_DEFAULT_BASE_URL = "https://api.deepseek.com/v1";
+export const DEEPSEEK_DEFAULT_MODEL = "deepseek-flash";
+export const DEEPSEEK_DEFAULT_MODEL_CHAIN = ["deepseek-flash"] as const;
+export const DEEPSEEK_API_KEY_ENVS = ["DEEPSEEK_API_KEY"] as const;
+export const DEEPSEEK_MODEL_ENV = "DEEPSEEK_MODEL";
+export const DEEPSEEK_BASE_URL_ENV = "DEEPSEEK_BASE_URL";
+export const DEEPSEEK_MAX_OUTPUT_TOKENS = 65_536;
 
 export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
 export const OPENROUTER_DEFAULT_MODEL = "google/gemini-2.5-flash";
 export const GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai";
 export const GEMINI_DEFAULT_MODEL = "gemini-2.5-flash";
 
-export interface MetaMuseConfig {
+export interface DeepSeekFlashConfig {
   provider: string;
   baseUrl: string;
   defaultModel: string;
   modelChain: string[];
   apiKey: string | null;
-  keyEnvSource: "META_API_KEY" | "MODEL_API_KEY" | null;
+  keyEnvSource: "DEEPSEEK_API_KEY" | null;
   maxOutputTokens: number;
-  omitJsonObjectResponseFormat: true;
   openRouterApiKey: string | null;
   openRouterBaseUrl: string;
   openRouterModel: string;
@@ -44,27 +44,26 @@ export interface MetaMuseConfig {
   geminiModel: string;
 }
 
-export interface MetaMuseReadiness {
+export interface DeepSeekFlashReadiness {
   provider: string;
   base_url: string;
   default_model: string;
   model_chain: string[];
   api_key_envs: string[];
   key_configured: boolean;
-  key_env_source: "META_API_KEY" | "MODEL_API_KEY" | null;
+  key_env_source: "DEEPSEEK_API_KEY" | null;
   max_output_tokens: number;
-  omit_json_object_response_format: true;
   fallback_providers: string[];
 }
 
-export interface MetaCompletionRequest {
+export interface DeepSeekCompletionRequest {
   system: string;
   user: string;
   maxTokens?: number;
   temperature?: number;
 }
 
-export interface MetaCompletionResponse {
+export interface DeepSeekCompletionResponse {
   provider: string;
   model: string;
   text: string;
@@ -72,10 +71,10 @@ export interface MetaCompletionResponse {
   attempts: number;
 }
 
-export class MetaMuseError extends Error {
+export class DeepSeekFlashError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = "MetaMuseError";
+    this.name = "DeepSeekFlashError";
   }
 }
 
@@ -86,7 +85,7 @@ function nonBlank(env: NodeJS.ProcessEnv, name: string): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-export function isAllowedMetaBaseUrl(rawUrl: string): boolean {
+export function isAllowedLlmBaseUrl(rawUrl: string): boolean {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -105,41 +104,38 @@ export function isAllowedMetaBaseUrl(rawUrl: string): boolean {
   return false;
 }
 
-export function resolveMetaMuseConfig(
+export function resolveDeepSeekFlashConfig(
   env: NodeJS.ProcessEnv = process.env,
   overrides?: { baseUrl?: string; modelChain?: string[]; apiKey?: string },
-): MetaMuseConfig {
+): DeepSeekFlashConfig {
   const rawBaseUrl = (
     overrides?.baseUrl ??
-    nonBlank(env, "OSM_META_BASE_URL") ??
-    META_DEFAULT_BASE_URL
+    nonBlank(env, DEEPSEEK_BASE_URL_ENV) ??
+    nonBlank(env, "OSM_DEEPSEEK_BASE_URL") ??
+    DEEPSEEK_DEFAULT_BASE_URL
   ).replace(/\/+$/, "");
 
-  if (!isAllowedMetaBaseUrl(rawBaseUrl)) {
-    throw new MetaMuseError(
-      `Disallowed Meta Model API base URL '${rawBaseUrl}': must use https:// or loopback http://`,
+  if (!isAllowedLlmBaseUrl(rawBaseUrl)) {
+    throw new DeepSeekFlashError(
+      `Disallowed DeepSeek API base URL '${rawBaseUrl}': must use https:// or loopback http://`,
     );
   }
 
-  let keyEnvSource: MetaMuseConfig["keyEnvSource"] = null;
+  let keyEnvSource: DeepSeekFlashConfig["keyEnvSource"] = null;
   let apiKey: string | null = null;
   if (overrides?.apiKey && overrides.apiKey.trim().length > 0) {
     apiKey = overrides.apiKey.trim();
-    keyEnvSource = "META_API_KEY";
+    keyEnvSource = "DEEPSEEK_API_KEY";
   } else {
-    const primary = nonBlank(env, "META_API_KEY");
-    const alias = nonBlank(env, "MODEL_API_KEY");
+    const primary = nonBlank(env, "DEEPSEEK_API_KEY");
     if (primary) {
       apiKey = primary;
-      keyEnvSource = "META_API_KEY";
-    } else if (alias) {
-      apiKey = alias;
-      keyEnvSource = "MODEL_API_KEY";
+      keyEnvSource = "DEEPSEEK_API_KEY";
     }
   }
 
   const modelsRaw =
-    nonBlank(env, META_MODELS_ENV) ?? nonBlank(env, "OSM_META_MODEL") ?? "";
+    nonBlank(env, DEEPSEEK_MODEL_ENV) ?? nonBlank(env, "OSM_DEEPSEEK_MODEL") ?? "";
   const parsedChain = overrides?.modelChain
     ? overrides.modelChain.map((m) => m.trim()).filter(Boolean)
     : modelsRaw.length > 0
@@ -147,9 +143,9 @@ export function resolveMetaMuseConfig(
           .split(",")
           .map((m) => m.trim())
           .filter(Boolean)
-      : [...META_DEFAULT_MODEL_CHAIN];
+      : [...DEEPSEEK_DEFAULT_MODEL_CHAIN];
   const modelChain =
-    parsedChain.length > 0 ? parsedChain : [META_DEFAULT_MODEL];
+    parsedChain.length > 0 ? parsedChain : [DEEPSEEK_DEFAULT_MODEL];
 
   const openRouterBaseUrl = (
     nonBlank(env, "OPENROUTER_BASE_URL") ?? OPENROUTER_DEFAULT_BASE_URL
@@ -159,14 +155,13 @@ export function resolveMetaMuseConfig(
   ).replace(/\/+$/, "");
 
   return {
-    provider: META_PROVIDER_NAME,
+    provider: DEEPSEEK_PROVIDER_NAME,
     baseUrl: rawBaseUrl,
     defaultModel: modelChain[0],
     modelChain,
     apiKey,
     keyEnvSource,
-    maxOutputTokens: META_MAX_OUTPUT_TOKENS,
-    omitJsonObjectResponseFormat: true,
+    maxOutputTokens: DEEPSEEK_MAX_OUTPUT_TOKENS,
     openRouterApiKey: nonBlank(env, "OPENROUTER_API_KEY"),
     openRouterBaseUrl,
     openRouterModel: nonBlank(env, "OSM_OPENROUTER_MODEL") ?? OPENROUTER_DEFAULT_MODEL,
@@ -176,10 +171,10 @@ export function resolveMetaMuseConfig(
   };
 }
 
-export function summarizeMetaMuseReadiness(
+export function summarizeDeepSeekFlashReadiness(
   env: NodeJS.ProcessEnv = process.env,
-): MetaMuseReadiness {
-  const cfg = resolveMetaMuseConfig(env);
+): DeepSeekFlashReadiness {
+  const cfg = resolveDeepSeekFlashConfig(env);
   const fallbacks: string[] = [];
   if (cfg.openRouterApiKey) fallbacks.push("openrouter-free");
   if (cfg.geminiApiKey) fallbacks.push("google-gemini-free");
@@ -188,11 +183,10 @@ export function summarizeMetaMuseReadiness(
     base_url: cfg.baseUrl,
     default_model: cfg.defaultModel,
     model_chain: [...cfg.modelChain],
-    api_key_envs: [...META_API_KEY_ENVS],
+    api_key_envs: [...DEEPSEEK_API_KEY_ENVS],
     key_configured: cfg.apiKey !== null,
     key_env_source: cfg.keyEnvSource,
     max_output_tokens: cfg.maxOutputTokens,
-    omit_json_object_response_format: true,
     fallback_providers: fallbacks,
   };
 }
@@ -206,20 +200,20 @@ interface ProviderAttempt {
 }
 
 /**
- * OpenAI-compatible Meta Model API client (`muse-ember-1.1` -> `muse-ember-1.0` on
- * `https://api.meta.ai/v1`), with automatic OpenRouter and Gemini OpenAI-compat fallbacks.
+ * OpenAI-compatible DeepSeek Flash client (`deepseek-flash` on `https://api.deepseek.com/v1`),
+ * with automatic OpenRouter and Gemini OpenAI-compat fallbacks.
  *
  * Wire contract:
  * - `POST <baseUrl>/chat/completions`
- * - `Authorization: Bearer <META_API_KEY | MODEL_API_KEY>`
- * - `max_tokens: 262144` (256K ceiling on Meta Muse)
- * - Strictly OMITS `response_format` (`json_object` unsupported on Meta Chat Completions)
+ * - `Authorization: Bearer <DEEPSEEK_API_KEY>`
+ * - Model override via `DEEPSEEK_MODEL` / `OSM_DEEPSEEK_MODEL`
+ * - Base URL override via `DEEPSEEK_BASE_URL` / `OSM_DEEPSEEK_BASE_URL`
  */
-export class MetaMuseClient {
-  private readonly config: MetaMuseConfig;
+export class DeepSeekFlashClient {
+  private readonly config: DeepSeekFlashConfig;
   private readonly timeoutMs: number;
 
-  constructor(config: MetaMuseConfig, options?: { timeoutMs?: number }) {
+  constructor(config: DeepSeekFlashConfig, options?: { timeoutMs?: number }) {
     this.config = config;
     this.timeoutMs = Math.max(500, options?.timeoutMs ?? 60_000);
   }
@@ -228,11 +222,11 @@ export class MetaMuseClient {
     env: NodeJS.ProcessEnv = process.env,
     overrides?: { baseUrl?: string; modelChain?: string[]; apiKey?: string },
     options?: { timeoutMs?: number },
-  ): MetaMuseClient {
-    return new MetaMuseClient(resolveMetaMuseConfig(env, overrides), options);
+  ): DeepSeekFlashClient {
+    return new DeepSeekFlashClient(resolveDeepSeekFlashConfig(env, overrides), options);
   }
 
-  getReadiness(): MetaMuseReadiness {
+  getReadiness(): DeepSeekFlashReadiness {
     const fallbacks: string[] = [];
     if (this.config.openRouterApiKey) fallbacks.push("openrouter-free");
     if (this.config.geminiApiKey) fallbacks.push("google-gemini-free");
@@ -241,21 +235,20 @@ export class MetaMuseClient {
       base_url: this.config.baseUrl,
       default_model: this.config.defaultModel,
       model_chain: [...this.config.modelChain],
-      api_key_envs: [...META_API_KEY_ENVS],
+      api_key_envs: [...DEEPSEEK_API_KEY_ENVS],
       key_configured: this.config.apiKey !== null,
       key_env_source: this.config.keyEnvSource,
       max_output_tokens: this.config.maxOutputTokens,
-      omit_json_object_response_format: true,
       fallback_providers: fallbacks,
     };
   }
 
-  private buildAttemptChain(req: MetaCompletionRequest): ProviderAttempt[] {
+  private buildAttemptChain(req: DeepSeekCompletionRequest): ProviderAttempt[] {
     const chain: ProviderAttempt[] = [];
     if (this.config.apiKey) {
       for (const model of this.config.modelChain) {
         chain.push({
-          provider: META_PROVIDER_NAME,
+          provider: DEEPSEEK_PROVIDER_NAME,
           baseUrl: this.config.baseUrl,
           model,
           apiKey: this.config.apiKey,
@@ -263,7 +256,7 @@ export class MetaMuseClient {
         });
       }
     }
-    if (this.config.openRouterApiKey && isAllowedMetaBaseUrl(this.config.openRouterBaseUrl)) {
+    if (this.config.openRouterApiKey && isAllowedLlmBaseUrl(this.config.openRouterBaseUrl)) {
       chain.push({
         provider: "openrouter-free",
         baseUrl: this.config.openRouterBaseUrl,
@@ -272,7 +265,7 @@ export class MetaMuseClient {
         maxTokens: Math.min(req.maxTokens ?? 16_384, 32_768),
       });
     }
-    if (this.config.geminiApiKey && isAllowedMetaBaseUrl(this.config.geminiBaseUrl)) {
+    if (this.config.geminiApiKey && isAllowedLlmBaseUrl(this.config.geminiBaseUrl)) {
       chain.push({
         provider: "google-gemini-free",
         baseUrl: this.config.geminiBaseUrl,
@@ -284,11 +277,11 @@ export class MetaMuseClient {
     return chain;
   }
 
-  async complete(req: MetaCompletionRequest): Promise<MetaCompletionResponse> {
+  async complete(req: DeepSeekCompletionRequest): Promise<DeepSeekCompletionResponse> {
     const chain = this.buildAttemptChain(req);
     if (chain.length === 0) {
-      throw new MetaMuseError(
-        "No LLM API key configured (set META_API_KEY, MODEL_API_KEY, OPENROUTER_API_KEY, or GEMINI_API_KEY)",
+      throw new DeepSeekFlashError(
+        "No LLM API key configured (set DEEPSEEK_API_KEY, OPENROUTER_API_KEY, or GEMINI_API_KEY)",
       );
     }
 
@@ -309,7 +302,6 @@ export class MetaMuseClient {
       if (typeof req.temperature === "number") {
         body.temperature = req.temperature;
       }
-      // Deliberately omit `response_format` across Meta Model API and compat endpoints.
 
       try {
         const res = await fetch(endpoint, {
@@ -346,7 +338,7 @@ export class MetaMuseClient {
       }
     }
 
-    throw new MetaMuseError(
+    throw new DeepSeekFlashError(
       `LLM provider chain exhausted: ${errors.join("; ")}`,
     );
   }

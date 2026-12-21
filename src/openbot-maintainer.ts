@@ -17,8 +17,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { summarizeMetaMuseReadiness } from "./meta-muse-client.ts";
-import type { MetaMuseReadiness } from "./meta-muse-client.ts";
+import { summarizeDeepSeekFlashReadiness } from "./deepseek-flash-client.ts";
+import type { DeepSeekFlashReadiness } from "./deepseek-flash-client.ts";
 import {
   RulCodegraphClient,
   resolveRuliteBinaryPath,
@@ -59,7 +59,7 @@ export interface OpenBotForkBinding {
 export interface OpenBotSelfCheckReport {
   project: "openbot";
   mode: string;
-  llmProvider: MetaMuseReadiness;
+  llmProvider: DeepSeekFlashReadiness;
   forkBinding: OpenBotForkBinding;
   gates: OpenBotGateResult[];
   receipt: CodegraphReceipt | null;
@@ -380,7 +380,7 @@ export async function runOpenBotSelfCheck(options?: {
   return {
     project: "openbot",
     mode,
-    llmProvider: summarizeMetaMuseReadiness(),
+    llmProvider: summarizeDeepSeekFlashReadiness(),
     forkBinding,
     gates,
     receipt,
