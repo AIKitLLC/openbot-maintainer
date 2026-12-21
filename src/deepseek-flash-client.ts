@@ -14,13 +14,17 @@
  * limitations under the License.
  */
 
+import crypto from "node:crypto";
+
 export const DEEPSEEK_PROVIDER_NAME = "deepseek";
 export const DEEPSEEK_DEFAULT_BASE_URL = "https://api.deepseek.com/v1";
 export const DEEPSEEK_DEFAULT_MODEL = "deepseek-flash";
 export const DEEPSEEK_DEFAULT_MODEL_CHAIN = ["deepseek-flash"] as const;
+export const DEEPSEEK_DEFAULT_USER_ID = "osm-openbot";
 export const DEEPSEEK_API_KEY_ENVS = ["DEEPSEEK_API_KEY"] as const;
 export const DEEPSEEK_MODEL_ENV = "DEEPSEEK_MODEL";
 export const DEEPSEEK_BASE_URL_ENV = "DEEPSEEK_BASE_URL";
+export const DEEPSEEK_USER_ID_ENV = "DEEPSEEK_USER_ID";
 export const DEEPSEEK_MAX_OUTPUT_TOKENS = 65_536;
 
 export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
@@ -28,11 +32,20 @@ export const OPENROUTER_DEFAULT_MODEL = "google/gemini-2.5-flash";
 export const GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai";
 export const GEMINI_DEFAULT_MODEL = "gemini-2.5-flash";
 
+export interface PromptCacheUsage {
+  promptTokens: number;
+  completionTokens: number;
+  cacheHitTokens: number;
+  cacheMissTokens: number;
+  cacheHitRatePct: number;
+}
+
 export interface DeepSeekFlashConfig {
   provider: string;
   baseUrl: string;
   defaultModel: string;
   modelChain: string[];
+  userId: string;
   apiKey: string | null;
   keyEnvSource: "DEEPSEEK_API_KEY" | null;
   maxOutputTokens: number;
@@ -49,6 +62,7 @@ export interface DeepSeekFlashReadiness {
   base_url: string;
   default_model: string;
   model_chain: string[];
+  user_id: string;
   api_key_envs: string[];
   key_configured: boolean;
   key_env_source: "DEEPSEEK_API_KEY" | null;
@@ -59,6 +73,7 @@ export interface DeepSeekFlashReadiness {
 export interface DeepSeekCompletionRequest {
   system: string;
   user: string;
+  userId?: string;
   maxTokens?: number;
   temperature?: number;
 }
@@ -69,6 +84,7 @@ export interface DeepSeekCompletionResponse {
   text: string;
   status: number;
   attempts: number;
+  usage: PromptCacheUsage | null;
 }
 
 export class DeepSeekFlashError extends Error {
@@ -104,9 +120,102 @@ export function isAllowedLlmBaseUrl(rawUrl: string): boolean {
   return false;
 }
 
+/**
+ * Parses OpenAI-compatible & DeepSeek KV-cache usage counters from a `/chat/completions` response.
+ */
+export function parsePromptCacheUsage(rawUsage: unknown): PromptCacheUsage | null {
+  if (!rawUsage || typeof rawUsage !== "object") return null;
+  const u = rawUsage as Record<string, unknown>;
+  const details =
+    u.prompt_tokens_details && typeof u.prompt_tokens_details === "object"
+      ? (u.prompt_tokens_details as Record<string, unknown>)
+      : null;
+
+  const promptTokens = Number(u.prompt_tokens ?? 0) || 0;
+  const completionTokens = Number(u.completion_tokens ?? 0) || 0;
+  const explicitHit =
+    typeof u.prompt_cache_hit_tokens === "number"
+      ? u.prompt_cache_hit_tokens
+      : typeof details?.cached_tokens === "number"
+        ? details.cached_tokens
+        : 0;
+  const cacheHitTokens = Math.max(0, Math.round(explicitHit));
+  const explicitMiss =
+    typeof u.prompt_cache_miss_tokens === "number"
+      ? u.prompt_cache_miss_tokens
+      : Math.max(0, promptTokens - cacheHitTokens);
+  const cacheMissTokens = Math.max(0, Math.round(explicitMiss));
+  const denom = promptTokens > 0 ? promptTokens : cacheHitTokens + cacheMissTokens;
+  const cacheHitRatePct =
+    denom > 0 ? Math.round((cacheHitTokens / denom) * 10_000) / 100 : 0;
+
+  return {
+    promptTokens: denom,
+    completionTokens,
+    cacheHitTokens,
+    cacheMissTokens,
+    cacheHitRatePct,
+  };
+}
+
+/**
+ * Builds an immutable static prompt prefix so DeepSeek KV-prefix caching achieves >= 95% hits
+ * across multi-turn optimizer sessions. Never embed turn counters or timestamps here.
+ */
+export function buildStablePromptPrefix(input: {
+  taskId: string;
+  modulePrefix: string;
+  goal: string;
+  systemInstructions?: string;
+}): string {
+  const parts = [
+    `TASK_ID: ${input.taskId}`,
+    `MODULE: ${input.modulePrefix}`,
+    `GOAL: ${input.goal}`,
+  ];
+  if (input.systemInstructions && input.systemInstructions.trim().length > 0) {
+    parts.push(`STATIC_RULES:\n${input.systemInstructions.trim()}`);
+  }
+  return parts.join("\n\n");
+}
+
+/**
+ * Single-line dynamic turn cursor placed strictly at the tail of the prompt.
+ */
+export function buildDynamicTurnCursor(turn: number, maxTurns: number, blastRadiusVerified: boolean): string {
+  return `TURN_CURSOR: ${turn}/${maxTurns} br=${blastRadiusVerified ? 1 : 0}`;
+}
+
+/**
+ * Tracks unchanged file reads across turns and replaces repeated reads with a compact
+ * `[cache-ref: <path> unchanged since Turn K]` marker to preserve KV-prefix stability and tokens.
+ */
+export class ReadCacheTracker {
+  private readonly seen = new Map<string, { hash: string; turn: number }>();
+
+  recordOrRef(filePath: string, content: string, turn: number): { deduplicated: boolean; text: string } {
+    const key = filePath.trim().replace(/^\/+/, "");
+    const hash = crypto.createHash("sha256").update(content).digest("hex").slice(0, 16);
+    const prev = this.seen.get(key);
+    if (prev && prev.hash === hash) {
+      return {
+        deduplicated: true,
+        text: `[cache-ref: ${key} unchanged since Turn ${prev.turn}]`,
+      };
+    }
+    this.seen.set(key, { hash, turn });
+    return { deduplicated: false, text: content };
+  }
+
+  invalidate(filePath: string): void {
+    const key = filePath.trim().replace(/^\/+/, "");
+    this.seen.delete(key);
+  }
+}
+
 export function resolveDeepSeekFlashConfig(
   env: NodeJS.ProcessEnv = process.env,
-  overrides?: { baseUrl?: string; modelChain?: string[]; apiKey?: string },
+  overrides?: { baseUrl?: string; modelChain?: string[]; apiKey?: string; userId?: string },
 ): DeepSeekFlashConfig {
   const rawBaseUrl = (
     overrides?.baseUrl ??
@@ -147,6 +256,11 @@ export function resolveDeepSeekFlashConfig(
   const modelChain =
     parsedChain.length > 0 ? parsedChain : [DEEPSEEK_DEFAULT_MODEL];
 
+  const userId =
+    overrides?.userId?.trim() ||
+    nonBlank(env, DEEPSEEK_USER_ID_ENV) ||
+    DEEPSEEK_DEFAULT_USER_ID;
+
   const openRouterBaseUrl = (
     nonBlank(env, "OPENROUTER_BASE_URL") ?? OPENROUTER_DEFAULT_BASE_URL
   ).replace(/\/+$/, "");
@@ -159,6 +273,7 @@ export function resolveDeepSeekFlashConfig(
     baseUrl: rawBaseUrl,
     defaultModel: modelChain[0],
     modelChain,
+    userId,
     apiKey,
     keyEnvSource,
     maxOutputTokens: DEEPSEEK_MAX_OUTPUT_TOKENS,
@@ -183,6 +298,7 @@ export function summarizeDeepSeekFlashReadiness(
     base_url: cfg.baseUrl,
     default_model: cfg.defaultModel,
     model_chain: [...cfg.modelChain],
+    user_id: cfg.userId,
     api_key_envs: [...DEEPSEEK_API_KEY_ENVS],
     key_configured: cfg.apiKey !== null,
     key_env_source: cfg.keyEnvSource,
@@ -197,17 +313,13 @@ interface ProviderAttempt {
   model: string;
   apiKey: string;
   maxTokens: number;
+  includeUserId: boolean;
 }
 
 /**
  * OpenAI-compatible DeepSeek Flash client (`deepseek-flash` on `https://api.deepseek.com/v1`),
- * with automatic OpenRouter and Gemini OpenAI-compat fallbacks.
- *
- * Wire contract:
- * - `POST <baseUrl>/chat/completions`
- * - `Authorization: Bearer <DEEPSEEK_API_KEY>`
- * - Model override via `DEEPSEEK_MODEL` / `OSM_DEEPSEEK_MODEL`
- * - Base URL override via `DEEPSEEK_BASE_URL` / `OSM_DEEPSEEK_BASE_URL`
+ * with sticky `"user_id": "osm-openbot"` KV-cache routing, prompt-cache usage parsing, and
+ * automatic OpenRouter and Gemini OpenAI-compat fallbacks.
  */
 export class DeepSeekFlashClient {
   private readonly config: DeepSeekFlashConfig;
@@ -220,7 +332,7 @@ export class DeepSeekFlashClient {
 
   static fromEnv(
     env: NodeJS.ProcessEnv = process.env,
-    overrides?: { baseUrl?: string; modelChain?: string[]; apiKey?: string },
+    overrides?: { baseUrl?: string; modelChain?: string[]; apiKey?: string; userId?: string },
     options?: { timeoutMs?: number },
   ): DeepSeekFlashClient {
     return new DeepSeekFlashClient(resolveDeepSeekFlashConfig(env, overrides), options);
@@ -235,6 +347,7 @@ export class DeepSeekFlashClient {
       base_url: this.config.baseUrl,
       default_model: this.config.defaultModel,
       model_chain: [...this.config.modelChain],
+      user_id: this.config.userId,
       api_key_envs: [...DEEPSEEK_API_KEY_ENVS],
       key_configured: this.config.apiKey !== null,
       key_env_source: this.config.keyEnvSource,
@@ -253,6 +366,7 @@ export class DeepSeekFlashClient {
           model,
           apiKey: this.config.apiKey,
           maxTokens: req.maxTokens ?? this.config.maxOutputTokens,
+          includeUserId: true,
         });
       }
     }
@@ -263,6 +377,7 @@ export class DeepSeekFlashClient {
         model: this.config.openRouterModel,
         apiKey: this.config.openRouterApiKey,
         maxTokens: Math.min(req.maxTokens ?? 16_384, 32_768),
+        includeUserId: false,
       });
     }
     if (this.config.geminiApiKey && isAllowedLlmBaseUrl(this.config.geminiBaseUrl)) {
@@ -272,6 +387,7 @@ export class DeepSeekFlashClient {
         model: this.config.geminiModel,
         apiKey: this.config.geminiApiKey,
         maxTokens: Math.min(req.maxTokens ?? 16_384, 32_768),
+        includeUserId: false,
       });
     }
     return chain;
@@ -299,6 +415,9 @@ export class DeepSeekFlashClient {
         ],
         max_tokens: target.maxTokens,
       };
+      if (target.includeUserId) {
+        body.user_id = req.userId ?? this.config.userId;
+      }
       if (typeof req.temperature === "number") {
         body.temperature = req.temperature;
       }
@@ -319,6 +438,7 @@ export class DeepSeekFlashClient {
         }
         const json = (await res.json()) as {
           choices?: Array<{ message?: { content?: string } }>;
+          usage?: unknown;
         };
         const content = json.choices?.[0]?.message?.content;
         if (typeof content !== "string" || content.length === 0) {
@@ -331,6 +451,7 @@ export class DeepSeekFlashClient {
           text: content,
           status: res.status,
           attempts,
+          usage: parsePromptCacheUsage(json.usage),
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);

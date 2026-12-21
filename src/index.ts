@@ -88,16 +88,22 @@ export {
   DEEPSEEK_DEFAULT_BASE_URL,
   DEEPSEEK_DEFAULT_MODEL,
   DEEPSEEK_DEFAULT_MODEL_CHAIN,
+  DEEPSEEK_DEFAULT_USER_ID,
   DEEPSEEK_MAX_OUTPUT_TOKENS,
   DEEPSEEK_MODEL_ENV,
   DEEPSEEK_PROVIDER_NAME,
+  DEEPSEEK_USER_ID_ENV,
   DeepSeekFlashClient,
   DeepSeekFlashError,
   GEMINI_DEFAULT_BASE_URL,
   GEMINI_DEFAULT_MODEL,
   OPENROUTER_DEFAULT_BASE_URL,
   OPENROUTER_DEFAULT_MODEL,
+  ReadCacheTracker,
+  buildDynamicTurnCursor,
+  buildStablePromptPrefix,
   isAllowedLlmBaseUrl,
+  parsePromptCacheUsage,
   resolveDeepSeekFlashConfig,
   summarizeDeepSeekFlashReadiness,
 } from "./deepseek-flash-client.ts";
@@ -106,6 +112,7 @@ export type {
   DeepSeekCompletionResponse,
   DeepSeekFlashConfig,
   DeepSeekFlashReadiness,
+  PromptCacheUsage,
 } from "./deepseek-flash-client.ts";
 
 export {
@@ -168,3 +175,24 @@ export type {
   McpServerOptions,
   McpToolSpec,
 } from "./osm-mcp-server.ts";
+
+export {
+  MIN_V05_CACHE_HIT_PCT,
+  MIN_V12_CI_CACHE_HIT_PCT,
+  VITAL_DEFINITIONS,
+  VITAL_LEVELS,
+  WEIGHTED_AXES,
+  buildOpenBotVitalsScorecard,
+  evaluateVitalsRatchet,
+  renderVitalsMarkdown,
+  simulate40TurnKvPrefixCache,
+} from "./vitals-ratchet.ts";
+export type {
+  GroupScore,
+  RatchetVerdict,
+  VitalDefinition,
+  VitalLevelKey,
+  VitalMeasurement,
+  VitalsScorecard,
+  WeightedAxisKey,
+} from "./vitals-ratchet.ts";

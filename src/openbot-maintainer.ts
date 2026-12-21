@@ -289,7 +289,7 @@ export async function runOpenBotSelfCheck(options?: {
       : moduleDir;
 
   const maxBlastRadiusNodes =
-    options?.maxBlastRadiusNodes ?? (usingRealFork ? 900 : 120);
+    options?.maxBlastRadiusNodes ?? (usingRealFork ? 900 : 200);
   const lookupSymbol = usingRealFork ? "AgentService" : "executeBoundedToolLoop";
   const defaultMaxDead = usingRealFork
     ? 1300

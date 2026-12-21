@@ -16,6 +16,11 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import {
+  ReadCacheTracker,
+  buildDynamicTurnCursor,
+  buildStablePromptPrefix,
+} from "./deepseek-flash-client.ts";
 import type { DeepSeekFlashClient } from "./deepseek-flash-client.ts";
 import type { RulCodegraphClient } from "./rul-codegraph-client.ts";
 import type { SandboxedWorkspaceTools } from "./workspace-tools.ts";
@@ -197,22 +202,24 @@ export async function runOptimizerAgent(
   const requireTurn1Br = options.requireTurn1BlastRadius ?? Boolean(options.codegraph);
   const history: string[] = [];
   const errors: string[] = [];
+  const readCache = new ReadCacheTracker();
+  const stablePrefix = buildStablePromptPrefix({
+    taskId: options.taskId,
+    modulePrefix: options.modulePrefix,
+    goal: options.goal,
+  });
   let codegraphCalls = 0;
   let blastRadiusCalls = 0;
 
   for (let turn = 1; turn <= maxTurns; turn += 1) {
-    const prompt = [
-      `Task ID: ${options.taskId}`,
-      `Module: ${options.modulePrefix}`,
-      `Goal: ${options.goal}`,
-      `Turn: ${turn}/${maxTurns}`,
+    const tailParts = [
+      history.length > 0 ? `Tool feedback:\n${history.join("\n")}` : "",
       requireTurn1Br && blastRadiusCalls === 0
-        ? "REQUIRED THIS TURN: Call graph_blast_radius before editing files."
+        ? "REQUIRED: Call graph_blast_radius before editing files."
         : "",
-      history.length > 0 ? `Recent tool feedback:\n${history.slice(-8).join("\n")}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+      buildDynamicTurnCursor(turn, maxTurns, blastRadiusCalls > 0),
+    ].filter(Boolean);
+    const prompt = `${stablePrefix}\n\n${tailParts.join("\n")}`;
 
     let plan: OptimizerTurnPlan;
     try {
@@ -297,40 +304,60 @@ export async function runOptimizerAgent(
           break;
         }
         case "read_file": {
+          const target = String(args.path ?? "");
           const r = options.workspace.readFile(
-            String(args.path ?? ""),
+            target,
             Number(args.startLine ?? 1),
             Number(args.endLine ?? 200),
           );
-          turnFeedback.push(`read_file(${String(args.path ?? "")}): ${r.ok ? r.output.slice(0, 600) : r.output}`);
+          if (r.ok) {
+            const cached = readCache.recordOrRef(target, r.output, turn);
+            turnFeedback.push(`read_file(${target}): ${cached.deduplicated ? cached.text : cached.text.slice(0, 600)}`);
+          } else {
+            turnFeedback.push(`read_file(${target}): ${r.output}`);
+          }
           break;
         }
         case "edit_file": {
+          const target = String(args.path ?? "");
           const r = options.workspace.editFile(
-            String(args.path ?? ""),
+            target,
             String(args.search ?? ""),
             String(args.replace ?? ""),
           );
+          if (r.ok) readCache.invalidate(target);
           turnFeedback.push(`edit_file: ${r.output}`);
           break;
         }
         case "create_file": {
-          const r = options.workspace.createFile(String(args.path ?? ""), String(args.content ?? ""));
+          const target = String(args.path ?? "");
+          const r = options.workspace.createFile(target, String(args.content ?? ""));
+          if (r.ok) readCache.invalidate(target);
           turnFeedback.push(`create_file: ${r.output}`);
           break;
         }
         case "delete_file": {
-          const r = options.workspace.deleteFile(String(args.path ?? ""));
+          const target = String(args.path ?? "");
+          const r = options.workspace.deleteFile(target);
+          if (r.ok) readCache.invalidate(target);
           turnFeedback.push(`delete_file: ${r.output}`);
           break;
         }
         case "move_file": {
-          const r = options.workspace.moveFile(String(args.from ?? ""), String(args.to ?? ""));
+          const src = String(args.from ?? "");
+          const dst = String(args.to ?? "");
+          const r = options.workspace.moveFile(src, dst);
+          if (r.ok) {
+            readCache.invalidate(src);
+            readCache.invalidate(dst);
+          }
           turnFeedback.push(`move_file: ${r.output}`);
           break;
         }
         case "revert_file": {
-          const r = options.workspace.revertFile(String(args.path ?? ""));
+          const target = String(args.path ?? "");
+          const r = options.workspace.revertFile(target);
+          if (r.ok) readCache.invalidate(target);
           turnFeedback.push(`revert_file: ${r.output}`);
           break;
         }
