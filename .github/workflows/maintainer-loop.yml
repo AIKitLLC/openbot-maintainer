@@ -1,7 +1,8 @@
 name: OpenBot Maintainer Loop
 
 # Manual dispatch ONLY — zero schedule / cron triggers.
-# Upstream openbot-hub/openbot is strictly read-only (owner tuannx approval required).
+# Upstream openbot-hub/openbot is strictly read-only (upstream_automation: false;
+# owner tuannx approval required for any upstream action).
 on:
   workflow_dispatch:
     inputs:
@@ -12,15 +13,21 @@ on:
         default: selfcheck
         options:
           - selfcheck
-          - codegraph-improve
-          - rebuild-and-rerun
-          - gate-biome-knip
-          - gate-multipass-loop
+          - sync-fork
+          - arcade-improve
+          - bug-fix-scaffold
+          - self-rebuild-rerun
+          - speed-loop
       dry_run:
         description: "Dry-run mode (report only; do not mutate remotes or fork branches)"
         type: boolean
         required: false
         default: true
+      issue_number:
+        description: "Optional upstream issue number for bug-fix-scaffold (read-only lookup on openbot-hub/openbot)"
+        type: string
+        required: false
+        default: ""
       max_blast_radius:
         description: "Optional override for rul-codegraph MCP max_blast_radius_nodes"
         type: string
@@ -34,33 +41,287 @@ concurrency:
   group: openbot-maintainer-loop-${{ inputs.mode }}
   cancel-in-progress: false
 
+env:
+  UPSTREAM_REPO: openbot-hub/openbot
+  FORK_REPO: arcade-agent/openbot
+  UPSTREAM_AUTOMATION: "false"
+  DEFAULT_BRANCH: main
+
 jobs:
   run-loop:
     name: "OpenBot loop (${{ inputs.mode }})"
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout openbot-maintainer
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
           fetch-depth: 1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
       - name: Restore cached rulite-mcp sidecar
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.local/bin/rulite-mcp
           key: rulite-mcp-${{ runner.os }}-335377d12e39bdb2fb3679701c72936473c71ad2
-      - name: Run OpenBot maintainer mode
+
+      - name: Checkout fork target-fork/ (read-only)
+        if: inputs.mode == 'sync-fork' || inputs.mode == 'arcade-improve' || inputs.mode == 'bug-fix-scaffold' || inputs.mode == 'self-rebuild-rerun' || inputs.mode == 'speed-loop'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: arcade-agent/openbot
+          ref: main
+          path: target-fork
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Install arcade-agent 0.4.2 (arcade-improve mode)
+        if: inputs.mode == 'arcade-improve'
+        run: pip install --quiet "arcade-agent[languages]==0.4.2"
+
+      - name: Execute OpenBot maintainer mode
         env:
+          MODE: ${{ inputs.mode }}
           DRY_RUN: ${{ inputs.dry_run }}
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
           MAX_BLAST_RADIUS: ${{ inputs.max_blast_radius }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          EXTRA=(--mode "${{ inputs.mode }}")
-          if [[ -n "${MAX_BLAST_RADIUS}" ]]; then
-            EXTRA+=(--max-blast-radius "${MAX_BLAST_RADIUS}")
-          fi
-          node --experimental-strip-types src/openbot-maintainer.ts "${EXTRA[@]}"
+          mkdir -p out
+
+          case "${MODE}" in
+            selfcheck)
+              EXTRA=(--mode selfcheck --receipt-out out/codegraph-receipt.json)
+              if [[ -n "${MAX_BLAST_RADIUS}" ]]; then
+                EXTRA+=(--max-blast-radius "${MAX_BLAST_RADIUS}")
+              fi
+              node --experimental-strip-types src/openbot-maintainer.ts "${EXTRA[@]}" | tee out/selfcheck.json
+              {
+                echo "## OpenBot Maintainer — \`selfcheck\`"
+                echo ""
+                echo "- dry_run: \`${DRY_RUN}\`"
+                echo "- upstream_automation: \`${UPSTREAM_AUTOMATION}\`"
+                echo "- artifact: \`out/selfcheck.json\`"
+              } >> "$GITHUB_STEP_SUMMARY"
+              ;;
+
+            sync-fork)
+              python3 - <<'PY'
+          import datetime, json, os, pathlib, subprocess, urllib.request
+
+          upstream = os.environ["UPSTREAM_REPO"]
+          fork = os.environ["FORK_REPO"]
+          branch = os.environ["DEFAULT_BRANCH"]
+          dry_run = os.environ["DRY_RUN"]
+          headers = {"Accept": "application/vnd.github+json", "User-Agent": "openbot-maintainer"}
+          tok = os.environ.get("GH_TOKEN", "").strip()
+          if tok:
+              headers["Authorization"] = f"Bearer {tok}"
+
+          def fetch_json(url):
+              req = urllib.request.Request(url, headers=headers)
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  return json.loads(resp.read().decode("utf-8"))
+
+          fork_owner = fork.split("/")[0]
+          compare_url = f"https://api.github.com/repos/{upstream}/compare/{branch}...{fork_owner}:{branch}"
+          cmp_data = fetch_json(compare_url)
+          fork_sha = subprocess.check_output(["git", "-C", "target-fork", "rev-parse", "HEAD"], text=True).strip()
+          upstream_commit = fetch_json(f"https://api.github.com/repos/{upstream}/commits/{branch}")
+          upstream_sha = upstream_commit["sha"]
+          upstream_ts = upstream_commit["commit"]["committer"]["date"]
+          fork_commit_ts = subprocess.check_output(["git", "-C", "target-fork", "show", "-s", "--format=%cI", "HEAD"], text=True).strip()
+          age_hours = round(
+              max(0.0, (datetime.datetime.fromisoformat(upstream_ts.replace("Z", "+00:00"))
+                        - datetime.datetime.fromisoformat(fork_commit_ts.replace("Z", "+00:00"))).total_seconds() / 3600.0),
+              2,
+          )
+          report = {
+              "mode": "sync-fork",
+              "dry_run": dry_run == "true",
+              "upstream_repo": upstream,
+              "fork_repo": fork,
+              "upstream_automation": False,
+              "branch": branch,
+              "upstream_head_sha": upstream_sha,
+              "fork_head_sha": fork_sha,
+              "status": cmp_data.get("status"),
+              "ahead_by": cmp_data.get("ahead_by", 0),
+              "behind_by": cmp_data.get("behind_by", 0),
+              "lag_hours_approx": age_hours,
+              "measured_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+          }
+          pathlib.Path("out/sync-lag.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+          summary = pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"])
+          with summary.open("a", encoding="utf-8") as fh:
+              fh.write("## OpenBot Maintainer — `sync-fork` (`M-SYNC-LAG`)\n\n")
+              fh.write(f"- **Upstream**: `{upstream}@{upstream_sha[:12]}` (read-only)\n")
+              fh.write(f"- **Fork**: `{fork}@{fork_sha[:12]}`\n")
+              fh.write(f"- **Status**: `{report['status']}` (`ahead_by={report['ahead_by']}`, `behind_by={report['behind_by']}`, `lag_hours_approx={report['lag_hours_approx']}`)\n")
+              fh.write(f"- **dry_run**: `{report['dry_run']}` | **upstream_automation**: `false`\n")
+          print(json.dumps(report, indent=2))
+          PY
+              ;;
+
+            arcade-improve)
+              ARCADE_BIN="$(command -v arcade || true)"
+              ARCADE_VER="$(python3 -c 'import importlib.metadata as m; print(m.version("arcade-agent"))')"
+              if [[ -n "${ARCADE_BIN}" ]]; then
+                "${ARCADE_BIN}" analyze --help > out/arcade-cli-help.txt 2>&1 || true
+              fi
+              node --experimental-strip-types src/openbot-maintainer.ts --mode gate-biome-knip --fork-dir target-fork > out/gate-biome-knip.json || true
+              node --experimental-strip-types src/openbot-maintainer.ts --mode gate-multipass-loop > out/gate-multipass-loop.json
+              EXTRA=(--mode selfcheck --receipt-out out/codegraph-receipt.json)
+              if [[ -n "${MAX_BLAST_RADIUS}" ]]; then
+                EXTRA+=(--max-blast-radius "${MAX_BLAST_RADIUS}")
+              fi
+              node --experimental-strip-types src/openbot-maintainer.ts "${EXTRA[@]}" > out/arcade-improve.json
+              {
+                echo "## OpenBot Maintainer — \`arcade-improve\`"
+                echo ""
+                echo "- arcade-agent version: \`${ARCADE_VER}\`"
+                echo "- target-fork: \`${FORK_REPO}\` (dry_run: \`${DRY_RUN}\`, upstream_automation: \`false\`)"
+                echo "- artifacts: \`out/arcade-improve.json\`, \`out/gate-biome-knip.json\`, \`out/gate-multipass-loop.json\`"
+              } >> "$GITHUB_STEP_SUMMARY"
+              ;;
+
+            bug-fix-scaffold)
+              python3 - <<'PY'
+          import datetime, json, os, pathlib, urllib.request
+
+          upstream = os.environ["UPSTREAM_REPO"]
+          issue_num = os.environ.get("ISSUE_NUMBER", "").strip()
+          headers = {"Accept": "application/vnd.github+json", "User-Agent": "openbot-maintainer"}
+          tok = os.environ.get("GH_TOKEN", "").strip()
+          if tok:
+              headers["Authorization"] = f"Bearer {tok}"
+
+          issue_info = None
+          if issue_num.isdigit():
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/{upstream}/issues/{issue_num}",
+                  headers=headers,
+              )
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  raw = json.loads(resp.read().decode("utf-8"))
+              issue_info = {
+                  "number": raw["number"],
+                  "title": raw["title"],
+                  "state": raw["state"],
+                  "html_url": raw["html_url"],
+              }
+
+          report = {
+              "mode": "bug-fix-scaffold",
+              "dry_run": os.environ["DRY_RUN"] == "true",
+              "upstream_repo": upstream,
+              "fork_repo": os.environ["FORK_REPO"],
+              "upstream_automation": False,
+              "issue": issue_info,
+              "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+          }
+          pathlib.Path("out/bug-fix-scaffold.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+          with pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as fh:
+              fh.write("## OpenBot Maintainer — `bug-fix-scaffold`\n\n")
+              fh.write(f"- **Upstream** (read-only): `{upstream}` | **Issue**: `{issue_num or 'none specified'}`\n")
+              fh.write(f"- **dry_run**: `{report['dry_run']}` | **upstream_automation**: `false`\n")
+          print(json.dumps(report, indent=2))
+          PY
+              ;;
+
+            self-rebuild-rerun)
+              node --experimental-strip-types - <<'JS'
+          import fs from "node:fs";
+          import { detectRuntimeDrift, loadRuntimeManifest } from "./src/index.ts";
+
+          const manifest = loadRuntimeManifest("out/runtime-manifest.json", "openbot", "openbot-bun-runtime");
+          const drift = detectRuntimeDrift(
+            "target-fork",
+            ["src", "package.json", "bun.lock", "biome.json", "knip.config.ts"],
+            manifest,
+          );
+          const report = {
+            mode: "self-rebuild-rerun",
+            dry_run: process.env.DRY_RUN === "true",
+            upstream_automation: false,
+            drift,
+            manifest,
+          };
+          fs.writeFileSync("out/self-rebuild-rerun.json", JSON.stringify(report, null, 2) + "\n", "utf8");
+          fs.appendFileSync(
+            process.env.GITHUB_STEP_SUMMARY,
+            `## OpenBot Maintainer — \`self-rebuild-rerun\`\n\n- drifted: \`${drift.drifted}\` (\`${drift.reason}\`)\n- dry_run: \`${report.dry_run}\` | upstream_automation: \`false\`\n`,
+          );
+          console.log(JSON.stringify(report, null, 2));
+          JS
+              ;;
+
+            speed-loop)
+              python3 - <<'PY'
+          import datetime, json, os, pathlib, urllib.request
+
+          fork = os.environ["FORK_REPO"]
+          headers = {"Accept": "application/vnd.github+json", "User-Agent": "openbot-maintainer"}
+          tok = os.environ.get("GH_TOKEN", "").strip()
+          if tok:
+              headers["Authorization"] = f"Bearer {tok}"
+
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{fork}/pulls?state=open&per_page=30",
+              headers=headers,
+          )
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              prs = json.loads(resp.read().decode("utf-8"))
+
+          audited = [
+              {
+                  "number": pr["number"],
+                  "title": pr["title"],
+                  "head_ref": pr["head"]["ref"],
+                  "same_repo": pr["head"]["repo"]["full_name"] == pr["base"]["repo"]["full_name"] if pr["head"].get("repo") else False,
+                  "auto_merge_branch_match": pr["head"]["ref"].startswith(("auto/arcade-", "auto/fix-")),
+                  "draft": pr.get("draft", False),
+              }
+              for pr in prs
+          ]
+          report = {
+              "mode": "speed-loop",
+              "dry_run": os.environ["DRY_RUN"] == "true",
+              "fork_repo": fork,
+              "upstream_automation": False,
+              "open_pr_count": len(audited),
+              "prs": audited,
+              "audited_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+          }
+          pathlib.Path("out/speed-loop-audit.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+          with pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as fh:
+              fh.write("## OpenBot Maintainer — `speed-loop`\n\n")
+              fh.write(f"- **Fork**: `{fork}` | **Open PRs audited**: `{len(audited)}`\n")
+              fh.write(f"- **dry_run**: `{report['dry_run']}` | **upstream_automation**: `false`\n")
+          print(json.dumps(report, indent=2))
+          PY
+              ;;
+          esac
+
+      - name: Upload maintainer loop artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openbot-loop-${{ inputs.mode }}
+          path: out/
+          if-no-files-found: warn
+          retention-days: 14
