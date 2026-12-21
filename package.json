@@ -1,0 +1,22 @@
+{
+  "name": "@aikit/openbot-maintainer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone self-dogfooding OSS maintainer agent for openbot-hub/openbot <-> arcade-agent/openbot (TypeScript / Bun + Node 22 + rul-codegraph MCP + Meta Muse).",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./mcp-server": "./src/osm-mcp-server.ts"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "test:bun": "sh -c 'for f in test/*.test.ts; do bun test \"$f\" || exit 1; done'",
+    "selfcheck": "node --experimental-strip-types src/openbot-maintainer.ts --mode selfcheck",
+    "mcp:serve": "node --experimental-strip-types src/osm-mcp-server.ts",
+    "check:syntax": "node --experimental-strip-types --check src/index.ts && node --experimental-strip-types --check src/openbot-maintainer.ts && node --experimental-strip-types --check src/osm-mcp-server.ts"
+  }
+}

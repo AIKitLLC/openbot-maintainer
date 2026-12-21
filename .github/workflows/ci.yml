@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-node-bun:
+    name: TypeScript tests (Node 22 + Bun)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Syntax check (Node 22 strip-types)
+        run: npm run check:syntax
+      - name: Run Node 22 tests
+        run: npm test
+      - name: Run Bun tests
+        run: |
+          set -euo pipefail
+          for f in test/*.test.ts; do
+            bun test "$f"
+          done
+      - name: Run selfcheck (offline-safe)
+        run: bash scripts/link-fork-openbot.sh --mode selfcheck
+
+  governance-check:
+    name: Governance & maintainer.yaml check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Verify maintainer.yaml, workflow triggers, and upstream read-only rules
+        run: |
+          pip install --quiet pyyaml
+          python3 - <<'PY'
+          import yaml, pathlib
+
+          cfg = yaml.safe_load(pathlib.Path("maintainer.yaml").read_text(encoding="utf-8"))
+          assert cfg["upstream_repo"] == "openbot-hub/openbot"
+          assert cfg["fork_repo"] == "arcade-agent/openbot"
+          assert cfg["merge_policy"]["upstream_automation"] is False
+          assert cfg["merge_policy"]["allow_cron_schedule"] is False
+          assert cfg["merge_policy"]["upstream_approver"] == "tuannx"
+          assert cfg["rul_codegraph_mcp"]["ingest_lang"] == "ts"
+          assert len(cfg["gates"]["vital_required"]) == 12
+          assert len(cfg["gates"]["extended_blocking"]) == 2
+          assert len(cfg["gates"]["custom_gates"]) == 2
+
+          loop_wf = yaml.safe_load(pathlib.Path(".github/workflows/maintainer-loop.yml").read_text(encoding="utf-8"))
+          on_block = loop_wf.get(True, loop_wf.get("on", {}))
+          assert list(on_block.keys()) == ["workflow_dispatch"], f"Unexpected triggers: {on_block}"
+          assert "schedule" not in on_block and "cron" not in str(on_block).lower()
+          print("governance ok: 12 Vital + 2 Extended + 2 Custom, upstream_automation=false, workflow_dispatch only")
+          PY

@@ -1,0 +1,66 @@
+name: OpenBot Maintainer Loop
+
+# Manual dispatch ONLY — zero schedule / cron triggers.
+# Upstream openbot-hub/openbot is strictly read-only (owner tuannx approval required).
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Maintenance loop mode"
+        type: choice
+        required: true
+        default: selfcheck
+        options:
+          - selfcheck
+          - codegraph-improve
+          - rebuild-and-rerun
+          - gate-biome-knip
+          - gate-multipass-loop
+      dry_run:
+        description: "Dry-run mode (report only; do not mutate remotes or fork branches)"
+        type: boolean
+        required: false
+        default: true
+      max_blast_radius:
+        description: "Optional override for rul-codegraph MCP max_blast_radius_nodes"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openbot-maintainer-loop-${{ inputs.mode }}
+  cancel-in-progress: false
+
+jobs:
+  run-loop:
+    name: "OpenBot loop (${{ inputs.mode }})"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Restore cached rulite-mcp sidecar
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.local/bin/rulite-mcp
+          key: rulite-mcp-${{ runner.os }}-335377d12e39bdb2fb3679701c72936473c71ad2
+      - name: Run OpenBot maintainer mode
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          MAX_BLAST_RADIUS: ${{ inputs.max_blast_radius }}
+        run: |
+          set -euo pipefail
+          EXTRA=(--mode "${{ inputs.mode }}")
+          if [[ -n "${MAX_BLAST_RADIUS}" ]]; then
+            EXTRA+=(--max-blast-radius "${MAX_BLAST_RADIUS}")
+          fi
+          node --experimental-strip-types src/openbot-maintainer.ts "${EXTRA[@]}"

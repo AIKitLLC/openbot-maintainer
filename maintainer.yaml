@@ -1,0 +1,130 @@
+# Standalone self-dogfooding maintainer configuration for openbot-hub/openbot <-> arcade-agent/openbot.
+# Copyright 2026 AI Kit LLC. Licensed under the Apache License, Version 2.0.
+
+schema_version: "1.0"
+project: "openbot"
+language: "typescript"
+lang_tag: "TS"
+upstream_repo: "openbot-hub/openbot"
+fork_repo: "arcade-agent/openbot"
+
+merge_policy:
+  upstream_automation: false
+  upstream_approver: "tuannx"
+  fork_internal_auto_merge:
+    enabled: true
+    target_scope: "fork_only"
+    allowed_branch_patterns:
+      - "auto/arcade-*"
+      - "auto/fix-*"
+    required_vital_gates_pass_rate: 1.0
+  workflow_triggers:
+    - "workflow_dispatch"
+  allow_cron_schedule: false
+
+llm_provider:
+  provider: "meta-model-api"
+  base_url: "https://api.meta.ai/v1"
+  default_model: "muse-ember-1.1"
+  model_chain:
+    - "muse-ember-1.1"
+    - "muse-ember-1.0"
+  api_key_envs:
+    - "META_API_KEY"
+    - "MODEL_API_KEY"
+  fallback_providers:
+    - provider: "openrouter-free"
+      api_key_env: "OPENROUTER_API_KEY"
+    - provider: "google-gemini-free"
+      api_key_env: "GEMINI_API_KEY"
+  models_env: "OSM_META_MODELS"
+  max_output_tokens: 262144
+  omit_json_object_response_format: true
+
+dogfood:
+  runtime_name: "openbot-bun-runtime"
+  runtime_artifact: "dist/index.js"
+  fork_env_var: "OPENBOT_FORK_DIR"
+  manifest_path: "triage-state/runtime-manifest.json"
+  drift_detection:
+    check_git_head_sha: true
+    check_source_tree_hash: true
+    check_upstream_lag: true
+    watched_paths:
+      - "src"
+      - "package.json"
+      - "bun.lock"
+      - "biome.json"
+      - "knip.config.ts"
+  lifecycle_commands:
+    build_fork_runtime: "bun run build"
+    link_or_install_runtime: "bash scripts/link-fork-openbot.sh --mode selfcheck"
+    build_maintainer: "npm run check:syntax"
+    run_maintainer_selfcheck: "npm run test:bun"
+    run_maintainer_improve: "node --experimental-strip-types src/openbot-maintainer.ts --mode codegraph-improve"
+  self_rebuild_policy:
+    auto_rebuild_on_drift: true
+    rerun_after_patch: true
+    max_generations: 3
+    rollback_on_gate_failure: true
+
+rul_codegraph_mcp:
+  enabled: true
+  binary_path: "~/.local/bin/rulite-mcp"
+  bootstrap_script: "scripts/build-rulite-mcp.sh"
+  ingest_lang: "ts"
+  receipt_path: "triage-state/benchmarks/codegraph-receipt.json"
+  mandatory_turn1_blast_radius: true
+  blast_radius_k: 5
+  blast_radius_hops: 2
+  max_blast_radius_nodes: 900
+  min_codegraph_calls: 2
+  protected_hub_patterns:
+    - "src/backend/agent/"
+    - "src/backend/workflows/"
+    - "src/main/"
+    - "src/preload/"
+    - "src/renderer/"
+  seed_queries:
+    - "AgentService AcpAgentClient tool loop"
+    - "agent-store workflow routine lifecycle"
+    - "mcp client connection state"
+
+gates:
+  vital_required:
+    - "GATE-BUILD-TEST"
+    - "GATE-LINT-FORMAT"
+    - "GATE-ARCADE-L1-L2"
+    - "GATE-ARCADE-ATTEST"
+    - "GATE-REDTEAM-DOCTRINE"
+    - "GATE-DEFECT-PERSISTENCE-SYMMETRY"
+    - "GATE-DEFECT-MULTIPASS-GUARD"
+    - "GATE-DEFECT-EXCEPTION-CONTRACT"
+    - "GATE-DEFECT-OBSERVABILITY-TRAJECTORY"
+    - "GATE-RUL-CODEGRAPH"
+    - "GATE-DOGFOOD-SELFHOST"
+    - "GATE-SELF-REBUILD-RERUN"
+  extended_blocking:
+    - "GATE-PUBLIC-API-COMPAT"
+    - "GATE-SUPPLYCHAIN-HYGIENE"
+  thresholds:
+    max_new_cycles: 0
+    max_new_high_smells: 0
+    min_balanced_architecture_score_delta: 0.0
+    max_changed_files_per_task: 10
+    max_changed_lines_per_task: 400
+    max_sync_lag_hours: 168
+    min_codegraph_calls: 2
+    max_tool_loop_turns: 8
+    max_dead_exports: 1300
+  custom_gates:
+    - id: "GATE-CUSTOM-OPENBOT-BIOME-KNIP"
+      name: "OpenBot Biome and Knip Dead-Export Hygiene"
+      blocking: true
+      description: "Validates biome.json config when present plus dead-export and circular-import hygiene via rul-codegraph MCP."
+      verify_cmd: "node --experimental-strip-types src/openbot-maintainer.ts --mode gate-biome-knip"
+    - id: "GATE-CUSTOM-OPENBOT-MULTIPASS-TOOL-LOOP"
+      name: "OpenBot Bounded Multipass Tool Loop Guard"
+      blocking: true
+      description: "Guards bounded tool-turn loops and prevents duplicate N+1 tool dispatches within a single turn evaluation (PROB-ALL-MULTIPASS-NPLUS1)."
+      verify_cmd: "node --experimental-strip-types src/openbot-maintainer.ts --mode gate-multipass-loop"

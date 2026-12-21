@@ -1,0 +1,169 @@
+/*
+ * Copyright 2026 AI Kit LLC.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+export {
+  EXTENDED_GATE_IDS,
+  FORK_REPO,
+  OPENBOT_CUSTOM_GATE_IDS,
+  UPSTREAM_APPROVER,
+  UPSTREAM_REPO,
+  VITAL_GATE_IDS,
+  evaluateAllGates,
+} from "./gates.ts";
+export type {
+  ExtendedGateId,
+  GateCheckResult,
+  GateEvaluationSummary,
+  OpenBotCustomGateId,
+  VitalGateId,
+} from "./gates.ts";
+
+export {
+  collectSourceFiles,
+  extractTsCodeGraph,
+  stripCommentsPreservingLines,
+} from "./ts-graph-extractor.ts";
+export type {
+  BarrelCycle,
+  DeadExport,
+  SymbolKind,
+  TsCodeGraph,
+  TsImportEdge,
+  TsSymbolNode,
+} from "./ts-graph-extractor.ts";
+
+export {
+  RulCodegraphClient,
+  RuliteMcpError,
+  queryRuliteVersion,
+  resolveRuliteBinaryPath,
+  scrubEnvironment,
+  writeCodegraphReceipt,
+} from "./rul-codegraph-client.ts";
+export type {
+  BlastRadiusHit,
+  BlastRadiusReport,
+  CodegraphReceipt,
+  ReceiptPolicy,
+  TsIngestResult,
+} from "./rul-codegraph-client.ts";
+
+export {
+  computeWatchedTreeHash,
+  createInitialManifest,
+  defaultCommandRunner,
+  detectRuntimeDrift,
+  loadRuntimeManifest,
+  runSelfRebuildLoop,
+  saveRuntimeManifest,
+} from "./self-rebuild-loop.ts";
+export type {
+  CommandResult,
+  CommandRunner,
+  DriftReason,
+  DriftReport,
+  GenerationStep,
+  RuntimeManifest,
+  RuntimeManifestStatus,
+  SelfRebuildOptions,
+  SelfRebuildReport,
+} from "./self-rebuild-loop.ts";
+
+export {
+  GEMINI_DEFAULT_BASE_URL,
+  GEMINI_DEFAULT_MODEL,
+  META_API_KEY_ENVS,
+  META_DEFAULT_BASE_URL,
+  META_DEFAULT_MODEL,
+  META_DEFAULT_MODEL_CHAIN,
+  META_MAX_OUTPUT_TOKENS,
+  META_MODELS_ENV,
+  META_PROVIDER_NAME,
+  MetaMuseClient,
+  MetaMuseError,
+  OPENROUTER_DEFAULT_BASE_URL,
+  OPENROUTER_DEFAULT_MODEL,
+  isAllowedMetaBaseUrl,
+  resolveMetaMuseConfig,
+  summarizeMetaMuseReadiness,
+} from "./meta-muse-client.ts";
+export type {
+  MetaCompletionRequest,
+  MetaCompletionResponse,
+  MetaMuseConfig,
+  MetaMuseReadiness,
+} from "./meta-muse-client.ts";
+
+export {
+  OPENBOT_PROTECTED_HUB_PREFIXES,
+  SandboxedWorkspaceTools,
+} from "./workspace-tools.ts";
+export type {
+  DiffSummary,
+  WorkspaceToolResult,
+  WorkspaceToolsOptions,
+} from "./workspace-tools.ts";
+
+export {
+  checkBiomeKnipHygieneGate,
+  checkMultipassToolLoopGate,
+  executeBoundedToolLoop,
+  runOpenBotRebuildCycle,
+  runOpenBotSelfCheck,
+  tryBindOpenBotFork,
+} from "./openbot-maintainer.ts";
+export type {
+  OpenBotForkBinding,
+  OpenBotGateResult,
+  OpenBotSelfCheckReport,
+  OpenBotToolCall,
+  ToolLoopResult,
+} from "./openbot-maintainer.ts";
+
+export {
+  SubtreeCooldownTracker,
+  appendLesson,
+  distillLesson,
+  parseTurnPlan,
+  redactText,
+  runOptimizerAgent,
+} from "./optimizer-agent.ts";
+export type {
+  OptimizerAction,
+  OptimizerLesson,
+  OptimizerRunOptions,
+  OptimizerRunResult,
+  OptimizerTurnPlan,
+} from "./optimizer-agent.ts";
+
+export { reviewForkPr } from "./fork-pr-reviewer.ts";
+export type {
+  ForkPrCandidate,
+  ForkPrReviewDecision,
+} from "./fork-pr-reviewer.ts";
+
+export {
+  OSM_MCP_TOOLS,
+  OSM_MCP_TOOL_NAMES,
+  handleMcpRequest,
+  startStdioMcpServer,
+} from "./osm-mcp-server.ts";
+export type {
+  JsonRpcRequest,
+  JsonRpcResponse,
+  McpServerOptions,
+  McpToolSpec,
+} from "./osm-mcp-server.ts";
