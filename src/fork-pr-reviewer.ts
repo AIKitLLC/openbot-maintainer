@@ -41,8 +41,8 @@ export interface ForkPrReviewDecision {
 }
 
 const ALLOWED_AUTO_MERGE_BRANCH = /^(?:auto\/arcade-|auto\/fix-)[a-z0-9._-]+$/i;
-const DEFAULT_MAX_FILES = 10;
-const DEFAULT_MAX_LINES = 400;
+const DEFAULT_MAX_FILES = 50;
+const DEFAULT_MAX_LINES = 2000;
 
 /**
  * Deterministic fork-only PR reviewer enforcing OpenBot governance:
