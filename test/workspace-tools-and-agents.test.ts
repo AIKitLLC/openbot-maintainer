@@ -421,7 +421,7 @@ test("SandboxedWorkspaceTools runBuildAndTest, fetchOpenIssues, and createBranch
       }
       if (cmd === "gh") {
         assert.equal(args.includes("--draft"), false);
-        return { exitCode: 0, stdout: "https://github.com/arcade-agent/openbot/pull/42\n", stderr: "" };
+        return { exitCode: 0, stdout: "https://github.com/AIKitLLC/openbot/pull/42\n", stderr: "" };
       }
       return { exitCode: 0, stdout: "ok", stderr: "" };
     };
@@ -435,7 +435,7 @@ test("SandboxedWorkspaceTools runBuildAndTest, fetchOpenIssues, and createBranch
     });
     assert.equal(livePr.ok, true);
     assert.equal(livePr.code, "PR_CREATED");
-    assert.equal(livePr.prUrl, "https://github.com/arcade-agent/openbot/pull/42");
+    assert.equal(livePr.prUrl, "https://github.com/AIKitLLC/openbot/pull/42");
     assert.ok(calls.some((c) => c.startsWith("gh pr create")));
 
     const body = buildDeliverablePrBody({ targetRepo: FORK_REPO, branchName: "auto/arcade-clean", summary: "ok" });

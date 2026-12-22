@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Standalone self-dogfooding OSS maintainer agent for openbot-hub/openbot <-> arcade-agent/openbot (TypeScript / Bun + Node 22 + rul-codegraph MCP + Meta Muse).",
+  "description": "Standalone self-dogfooding OSS maintainer agent for openbot-hub/openbot <-> AIKitLLC/openbot (TypeScript / Bun + Node 22 + rul-codegraph MCP + Meta Muse).",
   "license": "Apache-2.0",
   "engines": {
     "node": ">=22.0.0"

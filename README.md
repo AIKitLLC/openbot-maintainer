@@ -1,6 +1,6 @@
 # openbot-maintainer
 
-Standalone self-dogfooding OSS maintainer agent for **`openbot-hub/openbot`** (read-only upstream) ↔ **`arcade-agent/openbot`** (owned fork), achieving full parity with [`AIKitLLC/oss-maintainer-agent`](https://github.com/AIKitLLC/oss-maintainer-agent) in zero-dependency TypeScript ESM (**Node 22** + **Bun**).
+Standalone self-dogfooding OSS maintainer agent for **`openbot-hub/openbot`** (read-only upstream) ↔ **`AIKitLLC/openbot`** (owned fork), achieving full parity with [`AIKitLLC/oss-maintainer-agent`](https://github.com/AIKitLLC/oss-maintainer-agent) in zero-dependency TypeScript ESM (**Node 22** + **Bun**).
 
 ## Capabilities
 

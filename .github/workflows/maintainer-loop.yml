@@ -44,7 +44,7 @@ concurrency:
 
 env:
   UPSTREAM_REPO: openbot-hub/openbot
-  FORK_REPO: arcade-agent/openbot
+  FORK_REPO: AIKitLLC/openbot
   UPSTREAM_AUTOMATION: "false"
   DEFAULT_BRANCH: main
 
@@ -86,7 +86,7 @@ jobs:
         if: inputs.mode == 'sync-fork' || inputs.mode == 'arcade-improve' || inputs.mode == 'bug-fix-scaffold' || inputs.mode == 'self-rebuild-rerun' || inputs.mode == 'speed-loop'
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          repository: arcade-agent/openbot
+          repository: AIKitLLC/openbot
           ref: main
           path: target-fork
           persist-credentials: false

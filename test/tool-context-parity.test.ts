@@ -189,8 +189,10 @@ test("runOptimizerAgent dispatches write_file, run_build_and_test, and legacy bu
   }
 });
 
-test("repository has zero stale muse-ember, META_API_KEY, or tuannx/agents references", () => {
-  const forbidden = new RegExp(["muse-ember", "META_API_KEY", "tuannx/agents"].join("|"));
+test("repository has zero stale muse-ember, META_API_KEY, tuannx/agents, or arcade-agent/openbot references", () => {
+  const forbidden = new RegExp(
+    ["muse-ember", "META_API_KEY", "tuannx/agents", ["arcade-agent", "openbot"].join("/")].join("|"),
+  );
   const roots = ["src", "test", "instructions", ".github", "README.md", "AGENTS.md", "maintainer.yaml"];
   const selfFile = path.join(REPO_ROOT, "test/tool-context-parity.test.ts");
 

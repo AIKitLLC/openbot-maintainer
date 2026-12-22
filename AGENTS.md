@@ -1,6 +1,6 @@
 # Agents
 
-Standalone self-dogfooding OSS maintainer agent for **`openbot-hub/openbot`** (read-only upstream) and **`arcade-agent/openbot`** (owned fork), built in zero-dependency TypeScript ESM runnable on both **Node 22** (`--experimental-strip-types`) and **Bun**.
+Standalone self-dogfooding OSS maintainer agent for **`openbot-hub/openbot`** (read-only upstream) and **`AIKitLLC/openbot`** (owned fork), built in zero-dependency TypeScript ESM runnable on both **Node 22** (`--experimental-strip-types`) and **Bun**.
 
 ## Source of Truth (SSOT)
 
@@ -11,7 +11,7 @@ Standalone self-dogfooding OSS maintainer agent for **`openbot-hub/openbot`** (r
 
 ## Merge, Upstream & Trigger Governance
 
-1. **Fork Internal Auto-Merge (`arcade-agent/openbot` only)**: Allowed **only** on `auto/arcade-*` or `auto/fix-*` branches when **100% of all 12 Vital Gates, 2 Extended Gates, and 2 Custom Gates pass**, `secretsFound == 0`, `unresolvedSymbols == 0`, `unmappedClaims == 0`, `newSmells == 0`, zero deleted tests, and diff limits (`<= 10` files, `<= 400` lines) hold.
+1. **Fork Internal Auto-Merge (`AIKitLLC/openbot` only)**: Allowed **only** on `auto/arcade-*` or `auto/fix-*` branches when **100% of all 12 Vital Gates, 2 Extended Gates, and 2 Custom Gates pass**, `secretsFound == 0`, `unresolvedSymbols == 0`, `unmappedClaims == 0`, `newSmells == 0`, zero deleted tests, and diff limits (`<= 10` files, `<= 400` lines) hold.
 2. **Upstream Protection (`openbot-hub/openbot`)**: Strictly read-only. Zero automated PRs, issues, comments, labels, or merges. Every upstream action requires explicit owner (**`tuannx`**) approval.
 3. **Workflow Triggers**: `.github/workflows/maintainer-loop.yml` is strictly manual **`workflow_dispatch` only** (zero `cron` / `schedule` triggers).
 4. **Review Doctrine**: Every claim maps to verifiable evidence (test name, artifact field, or commit SHA). No LLM judge.

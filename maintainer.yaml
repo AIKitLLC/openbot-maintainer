@@ -1,4 +1,4 @@
-# Standalone self-dogfooding maintainer configuration for openbot-hub/openbot <-> arcade-agent/openbot.
+# Standalone self-dogfooding maintainer configuration for openbot-hub/openbot <-> AIKitLLC/openbot.
 # Copyright 2026 AI Kit LLC. Licensed under the Apache License, Version 2.0.
 
 schema_version: "1.0"
@@ -6,7 +6,7 @@ project: "openbot"
 language: "typescript"
 lang_tag: "TS"
 upstream_repo: "openbot-hub/openbot"
-fork_repo: "arcade-agent/openbot"
+fork_repo: "AIKitLLC/openbot"
 
 merge_policy:
   upstream_automation: false

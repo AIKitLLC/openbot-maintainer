@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds and binds arcade-agent/openbot (OPENBOT_FORK_DIR) into openbot-maintainer
+# Builds and binds AIKitLLC/openbot (OPENBOT_FORK_DIR) into openbot-maintainer
 # with gen N -> gen N+1 drift detection, self-check, and fail-closed rollback.
 # Upstream openbot-hub/openbot is strictly read-only and never modified.
 #
