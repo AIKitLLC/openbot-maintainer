@@ -118,6 +118,48 @@ export interface RotationRunResult {
   deliverableProduced: boolean;
 }
 
+export interface OptimizerToolSchema {
+  readonly name: string;
+  readonly args: Readonly<Record<string, string>>;
+  readonly description: string;
+}
+
+export const OPTIMIZER_TOOL_SCHEMAS: readonly OptimizerToolSchema[] = [
+  { name: "graph_blast_radius", args: { query: "string", k: "number", hops: "number" }, description: "Turn-1 mandatory blast-radius lookup via rul-codegraph MCP" },
+  { name: "graph_lookup", args: { name: "string", exact: "boolean" }, description: "Inspect symbol declarations and fan-in/fan-out counts" },
+  { name: "semantic_search", args: { query: "string", k: "number" }, description: "Search cohesive helpers and type definitions by concept" },
+  { name: "list_files", args: { dir: "string", maxResults: "number" }, description: "List source files inside a relative directory" },
+  { name: "search_code", args: { query: "string", pathPrefix: "string" }, description: "Exact literal search across source files" },
+  { name: "read_file", args: { path: "string", startLine: "number", endLine: "number" }, description: "Read a bounded line slice from a repository file" },
+  { name: "edit_file", args: { path: "string", search: "string", replace: "string" }, description: "Replace a single unique verbatim substring" },
+  { name: "write_file", args: { path: "string", content: "string" }, description: "Create or overwrite a sandboxed file" },
+  { name: "create_file", args: { path: "string", content: "string" }, description: "Create a new sandboxed file (fails if it exists)" },
+  { name: "delete_file", args: { path: "string" }, description: "Delete a non-test source file" },
+  { name: "move_file", args: { from: "string", to: "string" }, description: "Move a file within the sandboxed repository" },
+  { name: "revert_file", args: { path: "string" }, description: "Revert a single file back to HEAD" },
+  { name: "git_diff_summary", args: {}, description: "Inspect current git diff numstat summary" },
+  { name: "check_hygiene", args: { maxDeadExports: "number" }, description: "Run Biome/Knip & runtime-cycle hygiene gate" },
+  { name: "run_build_and_test", args: { command: "string" }, description: "Run allowlisted build/test/check command (alias: build_and_test)" },
+  { name: "fetch_open_issues", args: { repo: "string", limit: "number" }, description: "Read-only lookup of open GitHub issues" },
+  { name: "create_branch_commit_pr", args: { targetRepo: "string", branchName: "string", title: "string", summary: "string", compatibilityNotes: "string", dryRun: "boolean" }, description: "Commit and open a Ready PR on allowlisted fork/self repo only" },
+  { name: "finish", args: { summary: "string", compatibilityNotes: "string" }, description: "Complete task after checks pass" },
+] as const;
+
+export const OPTIMIZER_CANONICAL_TOOLS: readonly string[] = OPTIMIZER_TOOL_SCHEMAS.map((t) => t.name);
+
+export const OPTIMIZER_STATIC_CONTEXT = [
+  "REPO_CONTEXT:",
+  `- upstream_repo: ${UPSTREAM_REPO} (READ-ONLY, upstream_automation: false; NEVER write, PR, issue, or comment upstream)`,
+  `- writable_targets: ${FORK_REPO} (fork), ${SELF_MAINTAINER_REPO} (self)`,
+  "- build_test_commands: npm test | npm run test:bun | npm run check:syntax | bun test | bun run build | bun run typecheck | bun x biome check .",
+  "- codegraph_policy: call graph_blast_radius on Turn 1 when rul-codegraph MCP sidecar is attached",
+  "- stagnation_policy: after 3 consecutive non-improving attempts, reset worktree (git reset --hard HEAD), record diagnosis, and rotate to the next target",
+  "- anti_patterns: AP-01 unbounded/duplicate tool loops | AP-02 barrel/circular ESM imports | AP-03 hibernation/restore asymmetry | AP-04 empty/truncated stream hang | AP-05 dead runtime exports or invalid biome.json/knip.config.ts",
+  "",
+  "TOOL_ARGUMENT_SCHEMAS:",
+  ...OPTIMIZER_TOOL_SCHEMAS.map((t) => `- ${t.name}: ${JSON.stringify(t.args)} — ${t.description}`),
+].join("\n");
+
 const SECRET_REDACT_PATTERNS: RegExp[] = [
   /\b(?:gh[pousr]_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{16,})\b/g,
   /Bearer\s+[A-Za-z0-9._-]{12,}/gi,
@@ -260,6 +302,7 @@ export async function runOptimizerAgent(
     taskId: options.taskId,
     modulePrefix: options.modulePrefix,
     goal: options.goal,
+    systemInstructions: OPTIMIZER_STATIC_CONTEXT,
   });
   let codegraphCalls = 0;
   let blastRadiusCalls = 0;
@@ -412,6 +455,18 @@ export async function runOptimizerAgent(
           turnFeedback.push(`edit_file: ${r.output}`);
           break;
         }
+        case "write_file": {
+          const target = String(args.path ?? "");
+          const r = options.workspace.writeFile(target, String(args.content ?? ""));
+          if (r.ok) {
+            readCache.invalidate(target);
+            turnHadProgress = true;
+          } else {
+            turnHadFailure = true;
+          }
+          turnFeedback.push(`write_file: ${r.output}`);
+          break;
+        }
         case "create_file": {
           const target = String(args.path ?? "");
           const r = options.workspace.createFile(target, String(args.content ?? ""));
@@ -472,13 +527,14 @@ export async function runOptimizerAgent(
           turnFeedback.push(`check_hygiene: ${r.output}`);
           break;
         }
+        case "run_build_and_test":
         case "build_and_test": {
           const r = options.workspace.runBuildAndTest({
             command: typeof args.command === "string" ? args.command : undefined,
           });
           if (r.ok) turnHadProgress = true;
           else turnHadFailure = true;
-          turnFeedback.push(`build_and_test: ${r.output}`);
+          turnFeedback.push(`run_build_and_test: ${r.output}`);
           break;
         }
         case "fetch_open_issues": {

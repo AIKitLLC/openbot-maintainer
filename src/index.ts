@@ -152,6 +152,9 @@ export type {
 } from "./openbot-maintainer.ts";
 
 export {
+  OPTIMIZER_CANONICAL_TOOLS,
+  OPTIMIZER_STATIC_CONTEXT,
+  OPTIMIZER_TOOL_SCHEMAS,
   SubtreeCooldownTracker,
   appendLesson,
   distillLesson,
@@ -166,6 +169,7 @@ export type {
   OptimizerRunOptions,
   OptimizerRunResult,
   OptimizerTarget,
+  OptimizerToolSchema,
   OptimizerTurnPlan,
   RotationRunResult,
   TargetAttemptDiagnosis,
