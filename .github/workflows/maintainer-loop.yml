@@ -18,6 +18,7 @@ on:
           - bug-fix-scaffold
           - self-rebuild-rerun
           - speed-loop
+          - dogfood-self
       dry_run:
         description: "Dry-run mode (report only; do not mutate remotes or fork branches)"
         type: boolean
@@ -52,6 +53,9 @@ jobs:
     name: "OpenBot loop (${{ inputs.mode }})"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - name: Checkout openbot-maintainer
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -196,57 +200,46 @@ jobs:
                 EXTRA+=(--max-blast-radius "${MAX_BLAST_RADIUS}")
               fi
               node --experimental-strip-types src/openbot-maintainer.ts "${EXTRA[@]}" > out/arcade-improve.json
+              node --experimental-strip-types src/optimizer-agent.ts \
+                --mode arcade-improve \
+                --target-dir target-fork \
+                --dry-run "${DRY_RUN}" \
+                --max-stagnant 3 \
+                --out out/optimizer-arcade-improve.json \
+                --summary "$GITHUB_STEP_SUMMARY"
               {
-                echo "## OpenBot Maintainer — \`arcade-improve\`"
                 echo ""
                 echo "- arcade-agent version: \`${ARCADE_VER}\`"
-                echo "- target-fork: \`${FORK_REPO}\` (dry_run: \`${DRY_RUN}\`, upstream_automation: \`false\`)"
-                echo "- artifacts: \`out/arcade-improve.json\`, \`out/gate-biome-knip.json\`, \`out/gate-multipass-loop.json\`"
+                echo "- artifacts: \`out/arcade-improve.json\`, \`out/optimizer-arcade-improve.json\`, \`out/gate-biome-knip.json\`, \`out/gate-multipass-loop.json\`"
               } >> "$GITHUB_STEP_SUMMARY"
               ;;
 
             bug-fix-scaffold)
-              python3 - <<'PY'
-          import datetime, json, os, pathlib, urllib.request
-
-          upstream = os.environ["UPSTREAM_REPO"]
-          issue_num = os.environ.get("ISSUE_NUMBER", "").strip()
-          headers = {"Accept": "application/vnd.github+json", "User-Agent": "openbot-maintainer"}
-          tok = os.environ.get("GH_TOKEN", "").strip()
-          if tok:
-              headers["Authorization"] = f"Bearer {tok}"
-
-          issue_info = None
-          if issue_num.isdigit():
-              req = urllib.request.Request(
-                  f"https://api.github.com/repos/{upstream}/issues/{issue_num}",
-                  headers=headers,
+              OPT_ARGS=(
+                --mode bug-fix
+                --target-dir target-fork
+                --dry-run "${DRY_RUN}"
+                --max-stagnant 3
+                --out out/optimizer-bug-fix.json
+                --summary "$GITHUB_STEP_SUMMARY"
               )
-              with urllib.request.urlopen(req, timeout=20) as resp:
-                  raw = json.loads(resp.read().decode("utf-8"))
-              issue_info = {
-                  "number": raw["number"],
-                  "title": raw["title"],
-                  "state": raw["state"],
-                  "html_url": raw["html_url"],
-              }
+              if [[ -n "${ISSUE_NUMBER}" ]]; then
+                OPT_ARGS+=(--issue-number "${ISSUE_NUMBER}")
+              fi
+              node --experimental-strip-types src/optimizer-agent.ts "${OPT_ARGS[@]}"
+              ;;
 
-          report = {
-              "mode": "bug-fix-scaffold",
-              "dry_run": os.environ["DRY_RUN"] == "true",
-              "upstream_repo": upstream,
-              "fork_repo": os.environ["FORK_REPO"],
-              "upstream_automation": False,
-              "issue": issue_info,
-              "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-          }
-          pathlib.Path("out/bug-fix-scaffold.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-          with pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as fh:
-              fh.write("## OpenBot Maintainer — `bug-fix-scaffold`\n\n")
-              fh.write(f"- **Upstream** (read-only): `{upstream}` | **Issue**: `{issue_num or 'none specified'}`\n")
-              fh.write(f"- **dry_run**: `{report['dry_run']}` | **upstream_automation**: `false`\n")
-          print(json.dumps(report, indent=2))
-          PY
+            dogfood-self)
+              npm test
+              npm run test:bun
+              npm run check:syntax
+              node --experimental-strip-types src/optimizer-agent.ts \
+                --mode dogfood-self \
+                --target-dir . \
+                --dry-run "${DRY_RUN}" \
+                --max-stagnant 3 \
+                --out out/optimizer-dogfood-self.json \
+                --summary "$GITHUB_STEP_SUMMARY"
               ;;
 
             self-rebuild-rerun)

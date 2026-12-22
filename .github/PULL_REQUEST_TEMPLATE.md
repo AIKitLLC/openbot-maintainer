@@ -39,9 +39,20 @@ All **12 Vital Gates**, **2 Extended Gates**, and **2 Custom OpenBot Gates** mus
 | Custom Biome/Knip Hygiene | `GATE-CUSTOM-OPENBOT-BIOME-KNIP` | | | | [ ] | |
 | Custom Multipass Tool Loop | `GATE-CUSTOM-OPENBOT-MULTIPASS-TOOL-LOOP` | | | | [ ] | |
 
-## 3. Merge & Upstream Governance Checklist
+## 3. 20-Vital Scorecard (Before -> After -> Delta)
 
-- [ ] Target is fork `arcade-agent/openbot` (never upstream `openbot-hub/openbot`).
+Attach `triage-state/vitals.json` vs `triage-state/vitals-baseline.json` (run `node --experimental-strip-types src/vitals-ratchet.ts`).
+
+| Metric | Floor | Before | After | Delta | Passed? |
+| --- | --- | ---: | ---: | ---: | --- |
+| Composite (`V01`–`V20`, sum weight = `1.00`) | `>= baseline` | | | | [ ] |
+| `V05` LLM Prompt Cache Hit Rate (DeepSeek KV-prefix) | `>= 95.0%` | | | | [ ] |
+| `V12` CI Cache Hit Rate | `>= 95.0%` | | | | [ ] |
+| Critical Non-Regressing Vitals (`L4` Security/Safety) | `>= baseline` | | | | [ ] |
+
+## 4. Merge & Upstream Governance Checklist
+
+- [ ] Target is fork `arcade-agent/openbot` or self `AIKitLLC/openbot-maintainer` (never upstream `openbot-hub/openbot`).
 - [ ] Zero automated writes, PRs, issues, or comments sent to `openbot-hub/openbot` (owner `tuannx` approval required).
 - [ ] `maintainer-loop.yml` remains manual `workflow_dispatch` only (zero `cron` / `schedule`).
-- [ ] Zero secrets, deleted tests, or fabricated metrics (`unmappedClaims == 0`).
+- [ ] Ready PR (never Draft); zero secrets, deleted tests, or fabricated metrics (`unmappedClaims == 0`).

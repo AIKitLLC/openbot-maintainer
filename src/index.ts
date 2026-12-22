@@ -116,11 +116,21 @@ export type {
 } from "./deepseek-flash-client.ts";
 
 export {
+  ALLOWED_PR_TARGET_REPOS,
   OPENBOT_PROTECTED_HUB_PREFIXES,
+  SELF_MAINTAINER_REPO,
   SandboxedWorkspaceTools,
+  buildDeliverablePrBody,
 } from "./workspace-tools.ts";
 export type {
+  BuildAndTestOptions,
+  CommandExecutionResult,
+  CreateBranchCommitPrOptions,
+  CreateBranchCommitPrResult,
   DiffSummary,
+  FetchOpenIssuesOptions,
+  OpenIssueItem,
+  ShellCommandRunner,
   WorkspaceToolResult,
   WorkspaceToolsOptions,
 } from "./workspace-tools.ts";
@@ -148,13 +158,17 @@ export {
   parseTurnPlan,
   redactText,
   runOptimizerAgent,
+  runOptimizerWithRotation,
 } from "./optimizer-agent.ts";
 export type {
   OptimizerAction,
   OptimizerLesson,
   OptimizerRunOptions,
   OptimizerRunResult,
+  OptimizerTarget,
   OptimizerTurnPlan,
+  RotationRunResult,
+  TargetAttemptDiagnosis,
 } from "./optimizer-agent.ts";
 
 export { reviewForkPr } from "./fork-pr-reviewer.ts";
