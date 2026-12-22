@@ -111,6 +111,10 @@ gates:
     min_balanced_architecture_score_delta: 0.0
     max_changed_files_per_task: 50
     max_changed_lines_per_task: 2000
+    max_changed_files_hard_cap: 100
+    max_changed_lines_hard_cap: 2000
+    max_stagnant_attempts: 3
+    min_cache_hit_rate_pct: 95.0
     max_sync_lag_hours: 168
     min_codegraph_calls: 2
     max_tool_loop_turns: 8

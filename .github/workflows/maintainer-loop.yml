@@ -56,6 +56,9 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+    env:
+      HAS_OSM_APP_ID: ${{ secrets.OSM_GITHUB_APP_ID != '' }}
+      HAS_OSM_APP_KEY: ${{ secrets.OSM_GITHUB_APP_PRIVATE_KEY != '' }}
     steps:
       - name: Checkout openbot-maintainer
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -76,17 +79,38 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Mint optional GitHub App token (cross-repo fork write)
+        id: app-token
+        if: env.HAS_OSM_APP_ID == 'true' && env.HAS_OSM_APP_KEY == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.OSM_GITHUB_APP_ID }}
+          private-key: ${{ secrets.OSM_GITHUB_APP_PRIVATE_KEY }}
+          owner: AIKitLLC
+          repositories: |
+            openbot
+            openbot-maintainer
+
       - name: Restore cached rulite-mcp sidecar
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.local/bin/rulite-mcp
           key: rulite-mcp-${{ runner.os }}-7e9bfc6a3356453265ead1b7b2fad75976d48582
 
+      - name: Restore cached arcade-agent venv
+        id: arcade-venv-cache
+        if: inputs.mode == 'arcade-improve'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .dogfood-venv
+          key: arcade-agent-ts-0.4.2-${{ runner.os }}-py312
+
       - name: Checkout fork target-fork/ (read-only)
         if: inputs.mode == 'sync-fork' || inputs.mode == 'arcade-improve' || inputs.mode == 'bug-fix-scaffold' || inputs.mode == 'self-rebuild-rerun' || inputs.mode == 'speed-loop'
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: AIKitLLC/openbot
+          token: ${{ steps.app-token.outputs.token || github.token }}
           ref: main
           path: target-fork
           persist-credentials: false
@@ -94,7 +118,16 @@ jobs:
 
       - name: Install arcade-agent 0.4.2 (arcade-improve mode)
         if: inputs.mode == 'arcade-improve'
-        run: pip install --quiet "arcade-agent[languages]==0.4.2"
+        env:
+          ARCADE_CACHE_HIT: ${{ steps.arcade-venv-cache.outputs.cache-hit }}
+        run: |
+          if [ ! -x ".dogfood-venv/bin/python" ]; then
+            python3 -m venv .dogfood-venv
+          fi
+          if [ "${ARCADE_CACHE_HIT}" != "true" ]; then
+            .dogfood-venv/bin/pip install --quiet "arcade-agent[languages]==0.4.2"
+          fi
+          echo "$PWD/.dogfood-venv/bin" >> "$GITHUB_PATH"
 
       - name: Execute OpenBot maintainer mode
         env:
@@ -102,7 +135,8 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           ISSUE_NUMBER: ${{ inputs.issue_number }}
           MAX_BLAST_RADIUS: ${{ inputs.max_blast_radius }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -315,6 +349,20 @@ jobs:
           PY
               ;;
           esac
+
+      - name: Write vitals summary (if present)
+        if: always()
+        run: |
+          if [ -f "triage-state/vitals.json" ]; then
+            python3 - <<'PY'
+          import json, os
+          v = json.load(open("triage-state/vitals.json", encoding="utf-8"))
+          by_id = {item["id"]: item.get("score") for item in v.get("vitals", [])}
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+              fh.write("\n## OpenBot Vitals Snapshot (`triage-state/vitals.json`)\n\n")
+              fh.write(f"- **Composite**: `{v.get('composite_score')}` | **V05 (LLM cache)**: `{by_id.get('V05')}%` | **V12 (CI cache)**: `{by_id.get('V12')}%`\n")
+          PY
+          fi
 
       - name: Upload maintainer loop artifacts
         if: always()
