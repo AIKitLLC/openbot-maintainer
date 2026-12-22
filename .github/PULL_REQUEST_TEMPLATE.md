@@ -18,7 +18,7 @@
 
 ## 2. Vital Gates, Extended Gates & OpenBot Custom Gates (Before → After → Delta)
 
-All **12 Vital Gates**, **2 Extended Gates**, and **2 Custom OpenBot Gates** must pass for fork-only `auto/arcade-*` or `auto/fix-*` auto-merge eligibility on `arcade-agent/openbot`.
+All **12 Vital Gates**, **2 Extended Gates**, and **2 Custom OpenBot Gates** must pass for fork-only `auto/arcade-*` or `auto/fix-*` auto-merge eligibility on `AIKitLLC/openbot`.
 
 | Gate | Canonical ID | Before | After | Delta | Passed? | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -52,7 +52,7 @@ Attach `triage-state/vitals.json` vs `triage-state/vitals-baseline.json` (run `n
 
 ## 4. Merge & Upstream Governance Checklist
 
-- [ ] Target is fork `arcade-agent/openbot` or self `AIKitLLC/openbot-maintainer` (never upstream `openbot-hub/openbot`).
+- [ ] Target is fork `AIKitLLC/openbot` or self `AIKitLLC/openbot-maintainer` (never upstream `openbot-hub/openbot`).
 - [ ] Zero automated writes, PRs, issues, or comments sent to `openbot-hub/openbot` (owner `tuannx` approval required).
 - [ ] `maintainer-loop.yml` remains manual `workflow_dispatch` only (zero `cron` / `schedule`).
 - [ ] Ready PR (never Draft); zero secrets, deleted tests, or fabricated metrics (`unmappedClaims == 0`).

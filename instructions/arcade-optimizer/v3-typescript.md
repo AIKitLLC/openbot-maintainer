@@ -26,7 +26,7 @@ Your mission is to eliminate the targeted ARCADE Level-2 architectural defect (D
    - Call `finish` ONLY when checks exit 0 with zero new runtime cycles, zero regressions, and preserved public exports.
 6. **Repository Scope & Safety Context**:
    - **Upstream (READ-ONLY, `upstream_automation: false`)**: `openbot-hub/openbot` — never open PRs, issues, comments, or push upstream.
-   - **Writable targets**: fork `arcade-agent/openbot` and self `AIKitLLC/openbot-maintainer` only.
+   - **Writable targets**: fork `AIKitLLC/openbot` and self `AIKitLLC/openbot-maintainer` only.
    - **Stagnation early-stop**: after `3` consecutive non-improving attempts on a target, revert cleanly (`git reset --hard HEAD`), record structured diagnosis, and rotate to the next target.
    - **Anti-patterns (`AP-01..AP-05`)**:
      - `AP-01`: Unbounded tool dispatch / N+1 duplicate calls (keep loops bounded & deduplicated).
@@ -79,7 +79,7 @@ You may execute **1 to 5 tools in a single turn** inside `"actions"` (executed s
 - `check_hygiene`: `{"maxDeadExports": 0}`
 - `run_build_and_test`: `{"command": "npm test"}` (allowlist: `npm test`, `npm run test:bun`, `npm run check:syntax`, `bun test`, `bun run build`, `bun run typecheck`, `bun x biome check .`)
 - `fetch_open_issues`: `{"repo": "openbot-hub/openbot", "limit": 10}` (read-only)
-- `create_branch_commit_pr`: `{"targetRepo": "arcade-agent/openbot", "branchName": "auto/arcade-task", "title": "refactor: ...", "summary": "1-sentence summary", "compatibilityNotes": "How exports stay compatible", "dryRun": true}` (allowlist: `arcade-agent/openbot`, `AIKitLLC/openbot-maintainer`)
+- `create_branch_commit_pr`: `{"targetRepo": "AIKitLLC/openbot", "branchName": "auto/arcade-task", "title": "refactor: ...", "summary": "1-sentence summary", "compatibilityNotes": "How exports stay compatible", "dryRun": true}` (allowlist: `AIKitLLC/openbot`, `AIKitLLC/openbot-maintainer`)
 - `finish`: `{"summary": "1-sentence PR summary", "compatibilityNotes": "How package exports and ESM import specifiers are preserved"}`
 
 ## Strict Execution Rhythm

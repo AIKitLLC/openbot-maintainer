@@ -15,7 +15,7 @@
  */
 
 export const UPSTREAM_REPO = "openbot-hub/openbot";
-export const FORK_REPO = "arcade-agent/openbot";
+export const FORK_REPO = "AIKitLLC/openbot";
 export const UPSTREAM_APPROVER = "tuannx";
 
 export const VITAL_GATE_IDS = [

@@ -93,7 +93,7 @@ jobs:
 
           cfg = yaml.safe_load(pathlib.Path("maintainer.yaml").read_text(encoding="utf-8"))
           assert cfg["upstream_repo"] == "openbot-hub/openbot"
-          assert cfg["fork_repo"] == "arcade-agent/openbot"
+          assert cfg["fork_repo"] == "AIKitLLC/openbot"
           assert cfg["merge_policy"]["upstream_automation"] is False
           assert cfg["merge_policy"]["allow_cron_schedule"] is False
           assert cfg["merge_policy"]["upstream_approver"] == "tuannx"

@@ -143,7 +143,7 @@ export async function handleMcpRequest(
         capabilities: { tools: {} },
         serverInfo: { name: "openbot-maintainer-mcp", version: "0.1.0" },
         instructions:
-          "Standalone OpenBot OSS Maintainer MCP server exposing 6 deterministic osm.* tools for openbot-hub/openbot <-> arcade-agent/openbot.",
+          "Standalone OpenBot OSS Maintainer MCP server exposing 6 deterministic osm.* tools for openbot-hub/openbot <-> AIKitLLC/openbot.",
       },
     };
   }

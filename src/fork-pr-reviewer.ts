@@ -48,7 +48,7 @@ const DEFAULT_MAX_LINES = 2000;
  * Deterministic fork-only PR reviewer enforcing OpenBot governance:
  * - Upstream (`openbot-hub/openbot`) is ALWAYS blocked from automated merge.
  * - Cross-repo PRs are held for human review.
- * - Fork internal auto-merge (`arcade-agent/openbot`) is eligible ONLY on
+ * - Fork internal auto-merge (`AIKitLLC/openbot`) is eligible ONLY on
  *   `auto/arcade-*` or `auto/fix-*` when 100% of 12 Vital + 2 Extended + 2 Custom
  *   gates pass and diff/security checks are clean.
  */
