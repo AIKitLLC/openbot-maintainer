@@ -102,8 +102,8 @@ jobs:
         if: inputs.mode == 'arcade-improve'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .dogfood-venv
-          key: arcade-agent-ts-0.4.2-${{ runner.os }}-py312
+          path: ~/.cache/osm-arcade-venv
+          key: arcade-agent-ts-0.4.2-${{ runner.os }}-py312-v2
 
       - name: Checkout fork target-fork/ (read-only)
         if: inputs.mode == 'sync-fork' || inputs.mode == 'arcade-improve' || inputs.mode == 'bug-fix-scaffold' || inputs.mode == 'self-rebuild-rerun' || inputs.mode == 'speed-loop'
@@ -121,13 +121,13 @@ jobs:
         env:
           ARCADE_CACHE_HIT: ${{ steps.arcade-venv-cache.outputs.cache-hit }}
         run: |
-          if [ ! -x ".dogfood-venv/bin/python" ]; then
-            python3 -m venv .dogfood-venv
+          if [ ! -x "$HOME/.cache/osm-arcade-venv/bin/python" ]; then
+            python3 -m venv "$HOME/.cache/osm-arcade-venv"
           fi
           if [ "${ARCADE_CACHE_HIT}" != "true" ]; then
-            .dogfood-venv/bin/pip install --quiet "arcade-agent[languages]==0.4.2"
+            "$HOME/.cache/osm-arcade-venv/bin/pip" install --quiet "arcade-agent[languages]==0.4.2"
           fi
-          echo "$PWD/.dogfood-venv/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.cache/osm-arcade-venv/bin" >> "$GITHUB_PATH"
 
       - name: Execute OpenBot maintainer mode
         env:
