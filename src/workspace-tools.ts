@@ -435,6 +435,27 @@ export class SandboxedWorkspaceTools {
     };
   }
 
+  writeFile(relPath: string, content: string): WorkspaceToolResult {
+    const resolved = this.resolveSafePath(relPath, true);
+    if (!resolved) {
+      return { ok: false, output: `ERROR: Invalid or forbidden path '${relPath}'` };
+    }
+    const existed = fs.existsSync(resolved.abs);
+    if (existed && !fs.statSync(resolved.abs).isFile()) {
+      return { ok: false, output: `ERROR: Path is not a regular file '${resolved.rel}'` };
+    }
+    const prev = existed ? fs.readFileSync(resolved.abs, "utf8") : "";
+    const violation = this.checkWritePolicy(resolved.rel, content, prev);
+    if (violation) return violation;
+    fs.mkdirSync(path.dirname(resolved.abs), { recursive: true });
+    fs.writeFileSync(resolved.abs, content, "utf8");
+    return {
+      ok: true,
+      protectedHubTouched: this.isProtectedHub(resolved.rel),
+      output: `${existed ? "Overwrote" : "Created"} '${resolved.rel}'`,
+    };
+  }
+
   deleteFile(relPath: string): WorkspaceToolResult {
     const resolved = this.resolveSafePath(relPath, true);
     if (!resolved || !fs.existsSync(resolved.abs) || !fs.statSync(resolved.abs).isFile()) {
