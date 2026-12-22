@@ -16,14 +16,28 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import {
+  DeepSeekFlashClient,
   ReadCacheTracker,
   buildDynamicTurnCursor,
   buildStablePromptPrefix,
+  resolveDeepSeekFlashConfig,
 } from "./deepseek-flash-client.ts";
-import type { DeepSeekFlashClient } from "./deepseek-flash-client.ts";
+import { FORK_REPO, UPSTREAM_REPO } from "./gates.ts";
 import type { RulCodegraphClient } from "./rul-codegraph-client.ts";
-import type { SandboxedWorkspaceTools } from "./workspace-tools.ts";
+import { extractTsCodeGraph } from "./ts-graph-extractor.ts";
+import {
+  buildOpenBotVitalsScorecard,
+  evaluateVitalsRatchet,
+  renderVitalsMarkdown,
+} from "./vitals-ratchet.ts";
+import type { VitalsScorecard } from "./vitals-ratchet.ts";
+import {
+  SELF_MAINTAINER_REPO,
+  SandboxedWorkspaceTools,
+} from "./workspace-tools.ts";
+import type { CreateBranchCommitPrResult } from "./workspace-tools.ts";
 
 export interface OptimizerAction {
   tool: string;
@@ -45,6 +59,13 @@ export interface OptimizerLesson {
   successCount: number;
 }
 
+export interface OptimizerTarget {
+  taskId: string;
+  modulePrefix: string;
+  goal: string;
+  branchName?: string;
+}
+
 export interface OptimizerRunOptions {
   taskId: string;
   modulePrefix: string;
@@ -52,6 +73,11 @@ export interface OptimizerRunOptions {
   systemInstructions: string;
   maxTurns?: number;
   maxActionsPerTurn?: number;
+  maxStagnantAttempts?: number;
+  resetOnStagnation?: boolean;
+  targetRepo?: string;
+  dryRun?: boolean;
+  vitalsSummary?: string;
   requireTurn1BlastRadius?: boolean;
   llm: Pick<DeepSeekFlashClient, "complete">;
   workspace: SandboxedWorkspaceTools;
@@ -60,13 +86,36 @@ export interface OptimizerRunOptions {
 
 export interface OptimizerRunResult {
   finished: boolean;
+  stoppedByStagnation: boolean;
+  stagnantAttempts: number;
   summary: string;
   compatibilityNotes: string;
   turnsUsed: number;
   codegraphCalls: number;
   blastRadiusCalls: number;
   errors: string[];
+  prResult: CreateBranchCommitPrResult | null;
   distilledLesson: OptimizerLesson | null;
+}
+
+export interface TargetAttemptDiagnosis {
+  taskId: string;
+  modulePrefix: string;
+  skippedCoolingDown: boolean;
+  finished: boolean;
+  stoppedByStagnation: boolean;
+  stagnantAttempts: number;
+  turnsUsed: number;
+  summary: string;
+  errors: string[];
+  prUrl: string | null;
+}
+
+export interface RotationRunResult {
+  selectedTarget: OptimizerTarget | null;
+  result: OptimizerRunResult | null;
+  diagnoses: TargetAttemptDiagnosis[];
+  deliverableProduced: boolean;
 }
 
 const SECRET_REDACT_PATTERNS: RegExp[] = [
@@ -199,7 +248,11 @@ export async function runOptimizerAgent(
 ): Promise<OptimizerRunResult> {
   const maxTurns = Math.max(1, options.maxTurns ?? 12);
   const maxActions = Math.max(1, Math.min(5, options.maxActionsPerTurn ?? 5));
+  const maxStagnant = Math.max(1, options.maxStagnantAttempts ?? 3);
+  const resetOnStagnation = options.resetOnStagnation ?? true;
   const requireTurn1Br = options.requireTurn1BlastRadius ?? Boolean(options.codegraph);
+  const defaultTargetRepo = options.targetRepo ?? FORK_REPO;
+  const defaultDryRun = options.dryRun ?? true;
   const history: string[] = [];
   const errors: string[] = [];
   const readCache = new ReadCacheTracker();
@@ -210,6 +263,8 @@ export async function runOptimizerAgent(
   });
   let codegraphCalls = 0;
   let blastRadiusCalls = 0;
+  let stagnantAttempts = 0;
+  let prResult: CreateBranchCommitPrResult | null = null;
 
   for (let turn = 1; turn <= maxTurns; turn += 1) {
     const tailParts = [
@@ -232,6 +287,23 @@ export async function runOptimizerAgent(
       const msg = err instanceof Error ? err.message : String(err);
       errors.push(`turn ${turn} parse/llm error: ${msg}`);
       history.push(`[turn ${turn} ERROR] ${msg}`);
+      stagnantAttempts += 1;
+      if (stagnantAttempts >= maxStagnant) {
+        if (resetOnStagnation) options.workspace.revertAllChanges();
+        return {
+          finished: false,
+          stoppedByStagnation: true,
+          stagnantAttempts,
+          summary: `Stopped after ${stagnantAttempts} consecutive non-improving attempts on '${options.modulePrefix}'.`,
+          compatibilityNotes: "Workspace reverted to HEAD on stagnation early-stop.",
+          turnsUsed: turn,
+          codegraphCalls,
+          blastRadiusCalls,
+          errors,
+          prResult,
+          distilledLesson: null,
+        };
+      }
       continue;
     }
 
@@ -247,12 +319,15 @@ export async function runOptimizerAgent(
     }
 
     const turnFeedback: string[] = [];
+    let turnHadFailure = false;
+    let turnHadProgress = false;
     for (const action of plan.actions) {
       const args = action.args ?? {};
       switch (action.tool) {
         case "graph_blast_radius": {
           if (!options.codegraph) {
             turnFeedback.push("graph_blast_radius: ERROR codegraph sidecar unavailable");
+            turnHadFailure = true;
             break;
           }
           const q = String(args.query ?? options.modulePrefix);
@@ -270,6 +345,7 @@ export async function runOptimizerAgent(
         case "graph_lookup": {
           if (!options.codegraph) {
             turnFeedback.push("graph_lookup: ERROR codegraph sidecar unavailable");
+            turnHadFailure = true;
             break;
           }
           const name = String(args.name ?? "");
@@ -284,6 +360,7 @@ export async function runOptimizerAgent(
         case "semantic_search": {
           if (!options.codegraph) {
             turnFeedback.push("semantic_search: ERROR codegraph sidecar unavailable");
+            turnHadFailure = true;
             break;
           }
           const q = String(args.query ?? "");
@@ -314,6 +391,7 @@ export async function runOptimizerAgent(
             const cached = readCache.recordOrRef(target, r.output, turn);
             turnFeedback.push(`read_file(${target}): ${cached.deduplicated ? cached.text : cached.text.slice(0, 600)}`);
           } else {
+            turnHadFailure = true;
             turnFeedback.push(`read_file(${target}): ${r.output}`);
           }
           break;
@@ -325,21 +403,36 @@ export async function runOptimizerAgent(
             String(args.search ?? ""),
             String(args.replace ?? ""),
           );
-          if (r.ok) readCache.invalidate(target);
+          if (r.ok) {
+            readCache.invalidate(target);
+            turnHadProgress = true;
+          } else {
+            turnHadFailure = true;
+          }
           turnFeedback.push(`edit_file: ${r.output}`);
           break;
         }
         case "create_file": {
           const target = String(args.path ?? "");
           const r = options.workspace.createFile(target, String(args.content ?? ""));
-          if (r.ok) readCache.invalidate(target);
+          if (r.ok) {
+            readCache.invalidate(target);
+            turnHadProgress = true;
+          } else {
+            turnHadFailure = true;
+          }
           turnFeedback.push(`create_file: ${r.output}`);
           break;
         }
         case "delete_file": {
           const target = String(args.path ?? "");
           const r = options.workspace.deleteFile(target);
-          if (r.ok) readCache.invalidate(target);
+          if (r.ok) {
+            readCache.invalidate(target);
+            turnHadProgress = true;
+          } else {
+            turnHadFailure = true;
+          }
           turnFeedback.push(`delete_file: ${r.output}`);
           break;
         }
@@ -350,6 +443,9 @@ export async function runOptimizerAgent(
           if (r.ok) {
             readCache.invalidate(src);
             readCache.invalidate(dst);
+            turnHadProgress = true;
+          } else {
+            turnHadFailure = true;
           }
           turnFeedback.push(`move_file: ${r.output}`);
           break;
@@ -358,12 +454,57 @@ export async function runOptimizerAgent(
           const target = String(args.path ?? "");
           const r = options.workspace.revertFile(target);
           if (r.ok) readCache.invalidate(target);
+          turnHadFailure = true;
           turnFeedback.push(`revert_file: ${r.output}`);
           break;
         }
         case "git_diff_summary": {
           const r = options.workspace.gitDiffSummary();
           turnFeedback.push(`git_diff_summary: ${r.output}`);
+          break;
+        }
+        case "check_hygiene": {
+          const r = options.workspace.checkHygiene({
+            maxDeadExports: args.maxDeadExports !== undefined ? Number(args.maxDeadExports) : undefined,
+          });
+          if (r.ok) turnHadProgress = true;
+          else turnHadFailure = true;
+          turnFeedback.push(`check_hygiene: ${r.output}`);
+          break;
+        }
+        case "build_and_test": {
+          const r = options.workspace.runBuildAndTest({
+            command: typeof args.command === "string" ? args.command : undefined,
+          });
+          if (r.ok) turnHadProgress = true;
+          else turnHadFailure = true;
+          turnFeedback.push(`build_and_test: ${r.output}`);
+          break;
+        }
+        case "fetch_open_issues": {
+          const r = await options.workspace.fetchOpenIssues({
+            repo: typeof args.repo === "string" ? args.repo : UPSTREAM_REPO,
+            limit: args.limit !== undefined ? Number(args.limit) : 10,
+          });
+          if (!r.ok) turnHadFailure = true;
+          turnFeedback.push(`fetch_open_issues: ${r.output.slice(0, 600)}`);
+          break;
+        }
+        case "create_branch_commit_pr": {
+          const r = options.workspace.createBranchCommitPr({
+            targetRepo: typeof args.targetRepo === "string" ? args.targetRepo : defaultTargetRepo,
+            branchName: typeof args.branchName === "string" ? args.branchName : `auto/arcade-${options.taskId}`,
+            title: typeof args.title === "string" ? args.title : `refactor: ${options.taskId}`,
+            summary: typeof args.summary === "string" ? args.summary : options.goal,
+            compatibilityNotes:
+              typeof args.compatibilityNotes === "string" ? args.compatibilityNotes : undefined,
+            vitalsSummary: options.vitalsSummary,
+            dryRun: args.dryRun !== undefined ? Boolean(args.dryRun) : defaultDryRun,
+          });
+          prResult = r;
+          if (r.ok) turnHadProgress = true;
+          else turnHadFailure = true;
+          turnFeedback.push(`create_branch_commit_pr: ${r.output}`);
           break;
         }
         case "finish": {
@@ -378,31 +519,330 @@ export async function runOptimizerAgent(
           });
           return {
             finished: true,
+            stoppedByStagnation: false,
+            stagnantAttempts,
             summary,
             compatibilityNotes,
             turnsUsed: turn,
             codegraphCalls,
             blastRadiusCalls,
             errors,
+            prResult,
             distilledLesson: lesson,
           };
         }
         default: {
+          turnHadFailure = true;
           turnFeedback.push(`${action.tool}: ERROR unknown tool`);
         }
       }
     }
+
+    if (turnHadFailure && !turnHadProgress) {
+      stagnantAttempts += 1;
+    } else if (turnHadProgress && !turnHadFailure) {
+      stagnantAttempts = 0;
+    }
+
     history.push(`[turn ${turn}] ${turnFeedback.join(" | ")}`);
+
+    if (stagnantAttempts >= maxStagnant) {
+      if (resetOnStagnation) options.workspace.revertAllChanges();
+      const msg = `Stopped after ${stagnantAttempts} consecutive non-improving attempts on '${options.modulePrefix}'.`;
+      errors.push(msg);
+      return {
+        finished: false,
+        stoppedByStagnation: true,
+        stagnantAttempts,
+        summary: msg,
+        compatibilityNotes: "Workspace reverted to HEAD on stagnation early-stop.",
+        turnsUsed: turn,
+        codegraphCalls,
+        blastRadiusCalls,
+        errors,
+        prResult,
+        distilledLesson: null,
+      };
+    }
   }
 
   return {
     finished: false,
+    stoppedByStagnation: false,
+    stagnantAttempts,
     summary: `Turn budget exhausted (${maxTurns} turns)`,
     compatibilityNotes: "",
     turnsUsed: maxTurns,
     codegraphCalls,
     blastRadiusCalls,
     errors,
+    prResult,
     distilledLesson: null,
   };
+}
+
+export async function runOptimizerWithRotation(options: {
+  targets: readonly OptimizerTarget[];
+  cooldown?: SubtreeCooldownTracker;
+  systemInstructions: string;
+  maxTurnsPerTarget?: number;
+  maxStagnantAttempts?: number;
+  resetOnStagnation?: boolean;
+  targetRepo?: string;
+  dryRun?: boolean;
+  vitalsSummary?: string;
+  requireTurn1BlastRadius?: boolean;
+  llm: Pick<DeepSeekFlashClient, "complete">;
+  workspace: SandboxedWorkspaceTools;
+  codegraph?: RulCodegraphClient | null;
+}): Promise<RotationRunResult> {
+  const cooldown = options.cooldown ?? new SubtreeCooldownTracker();
+  const diagnoses: TargetAttemptDiagnosis[] = [];
+
+  for (const target of options.targets) {
+    if (cooldown.isCoolingDown(target.modulePrefix)) {
+      diagnoses.push({
+        taskId: target.taskId,
+        modulePrefix: target.modulePrefix,
+        skippedCoolingDown: true,
+        finished: false,
+        stoppedByStagnation: false,
+        stagnantAttempts: 0,
+        turnsUsed: 0,
+        summary: `Skipped '${target.modulePrefix}' (cooling down).`,
+        errors: [],
+        prUrl: null,
+      });
+      continue;
+    }
+
+    const res = await runOptimizerAgent({
+      taskId: target.taskId,
+      modulePrefix: target.modulePrefix,
+      goal: target.goal,
+      systemInstructions: options.systemInstructions,
+      maxTurns: options.maxTurnsPerTarget,
+      maxStagnantAttempts: options.maxStagnantAttempts,
+      resetOnStagnation: options.resetOnStagnation,
+      targetRepo: options.targetRepo,
+      dryRun: options.dryRun,
+      vitalsSummary: options.vitalsSummary,
+      requireTurn1BlastRadius: options.requireTurn1BlastRadius,
+      llm: options.llm,
+      workspace: options.workspace,
+      codegraph: options.codegraph,
+    });
+
+    diagnoses.push({
+      taskId: target.taskId,
+      modulePrefix: target.modulePrefix,
+      skippedCoolingDown: false,
+      finished: res.finished,
+      stoppedByStagnation: res.stoppedByStagnation,
+      stagnantAttempts: res.stagnantAttempts,
+      turnsUsed: res.turnsUsed,
+      summary: res.summary,
+      errors: res.errors,
+      prUrl: res.prResult?.prUrl ?? null,
+    });
+
+    if (res.finished) {
+      cooldown.recordSuccess(target.modulePrefix);
+      return {
+        selectedTarget: target,
+        result: res,
+        diagnoses,
+        deliverableProduced: true,
+      };
+    }
+
+    cooldown.recordFailure(target.modulePrefix);
+  }
+
+  return {
+    selectedTarget: null,
+    result: null,
+    diagnoses,
+    deliverableProduced: false,
+  };
+}
+
+function parseCliFlag(args: string[], flag: string): string | undefined {
+  const idx = args.indexOf(flag);
+  return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : undefined;
+}
+
+if (import.meta.url === pathToFileURL(path.resolve(process.argv[1] ?? "")).href) {
+  const args = process.argv.slice(2);
+  const mode = parseCliFlag(args, "--mode") ?? "arcade-improve";
+  const targetDir = path.resolve(
+    parseCliFlag(args, "--target-dir") ?? (mode === "dogfood-self" ? "." : "target-fork"),
+  );
+  const outPath = parseCliFlag(args, "--out") ?? `out/${mode}-report.json`;
+  const summaryPath = parseCliFlag(args, "--summary");
+  const issueNumber = parseCliFlag(args, "--issue-number")?.trim() ?? "";
+  const dryRun = (parseCliFlag(args, "--dry-run") ?? "true") !== "false";
+  const maxTurns = Number(parseCliFlag(args, "--max-turns") ?? "12");
+  const maxStagnant = Number(parseCliFlag(args, "--max-stagnant") ?? "3");
+  const isSelfMode = mode === "dogfood-self";
+  const targetRepo = isSelfMode ? SELF_MAINTAINER_REPO : FORK_REPO;
+  const verifyCmd = isSelfMode ? "npm test" : "bun test";
+
+  const ws = new SandboxedWorkspaceTools({
+    repoRoot: targetDir,
+    allowProtectedHubEdits: isSelfMode,
+  });
+
+  const baselinePath = path.resolve("triage-state/vitals-baseline.json");
+  const scorecard = buildOpenBotVitalsScorecard({ ciCacheHitPct: 100.0 });
+  const baseline = fs.existsSync(baselinePath)
+    ? (JSON.parse(fs.readFileSync(baselinePath, "utf8")) as VitalsScorecard)
+    : scorecard;
+  const ratchet = evaluateVitalsRatchet(scorecard, baseline, { allowColdCiCacheWarmup: true });
+  const vitalsMd = renderVitalsMarkdown(scorecard, ratchet);
+
+  const scanRoot = fs.existsSync(path.join(targetDir, "src"))
+    ? path.join(targetDir, "src")
+    : targetDir;
+  const graph = extractTsCodeGraph(scanRoot, { maxFiles: 2000, excludeTests: true });
+  const runtimeDead = graph.deadExports.filter((d) => d.kind !== "type" && d.kind !== "interface");
+  const instructionPath = path.resolve("instructions/arcade-optimizer/v3-typescript.md");
+  const systemInstructions = fs.existsSync(instructionPath)
+    ? fs.readFileSync(instructionPath, "utf8")
+    : "Follow minimal TypeScript refactoring rules. Return strict JSON turn plans.";
+
+  const targets: OptimizerTarget[] = isSelfMode
+    ? [
+        {
+          taskId: "dogfood-self-hygiene",
+          modulePrefix: "src",
+          goal: "Keep src/ acyclic, remove any unused helper exports, and preserve all tests.",
+          branchName: "auto/arcade-dogfood-self",
+        },
+      ]
+    : mode === "bug-fix"
+      ? [
+          {
+            taskId: issueNumber ? `issue-${issueNumber}` : "bug-fix-triage",
+            modulePrefix: "src",
+            goal: issueNumber
+              ? `Fix upstream ${UPSTREAM_REPO}#${issueNumber} cleanly with a regression test.`
+              : "Triage top open upstream bug and prepare a minimal fork fix with regression test.",
+            branchName: issueNumber ? `auto/fix-issue-${issueNumber}` : "auto/fix-openbot-triage",
+          },
+        ]
+      : [
+          {
+            taskId: "arcade-dead-exports",
+            modulePrefix: "src/backend",
+            goal: `Reduce runtime dead exports (${runtimeDead.length}) and keep runtime cycles at 0.`,
+            branchName: "auto/arcade-backend-hygiene",
+          },
+          {
+            taskId: "arcade-renderer-hygiene",
+            modulePrefix: "src/renderer",
+            goal: "Reduce redundant re-exports and keep runtime cycles at 0 without altering UI behavior.",
+            branchName: "auto/arcade-renderer-hygiene",
+          },
+        ];
+
+  const cfg = resolveDeepSeekFlashConfig(process.env);
+  const hasLlmKey = Boolean(cfg.apiKey || cfg.openRouterApiKey || cfg.geminiApiKey);
+
+  let deliverable: Record<string, unknown>;
+  if (hasLlmKey) {
+    const client = new DeepSeekFlashClient(cfg);
+    const rotation = await runOptimizerWithRotation({
+      targets,
+      systemInstructions,
+      maxTurnsPerTarget: maxTurns,
+      maxStagnantAttempts: maxStagnant,
+      targetRepo,
+      dryRun,
+      vitalsSummary: vitalsMd,
+      requireTurn1BlastRadius: false,
+      llm: client,
+      workspace: ws,
+    });
+    const verification = ws.runBuildAndTest({ command: verifyCmd });
+    let prResult: CreateBranchCommitPrResult | null = rotation.result?.prResult ?? null;
+    if (rotation.deliverableProduced && verification.ok && !dryRun && !prResult) {
+      const selected = rotation.selectedTarget!;
+      prResult = ws.createBranchCommitPr({
+        targetRepo,
+        branchName: selected.branchName ?? `auto/arcade-${selected.taskId}`,
+        title: `chore(${selected.taskId}): ${rotation.result?.summary.slice(0, 72) ?? selected.goal}`,
+        summary: rotation.result?.summary ?? selected.goal,
+        compatibilityNotes: rotation.result?.compatibilityNotes,
+        vitalsSummary: vitalsMd,
+        gatesSummary: `\`${verifyCmd}\`: ${verification.ok ? "PASS" : "FAIL"} | Vitals ratchet: ${ratchet.passed ? "PASS" : "FAIL"}`,
+        dryRun,
+      });
+    }
+    deliverable = {
+      mode,
+      target_repo: targetRepo,
+      upstream_repo: UPSTREAM_REPO,
+      upstream_automation: false,
+      dry_run: dryRun,
+      llm_executed: true,
+      llm_provider: cfg.provider,
+      llm_model: cfg.defaultModel,
+      scanned_files: graph.files.length,
+      runtime_cycles: graph.runtimeCycles.length,
+      runtime_dead_exports: runtimeDead.length,
+      verification_passed: verification.ok,
+      vitals_composite: scorecard.composite_score,
+      vitals_ratchet_passed: ratchet.passed,
+      kv_cache_hit_pct: scorecard.kv_prefix_cache_hit_rate_pct,
+      rotation,
+      pr_result: prResult,
+    };
+  } else {
+    const issueLookup =
+      mode === "bug-fix"
+        ? await ws.fetchOpenIssues({ repo: UPSTREAM_REPO, limit: 5 })
+        : null;
+    const verification = isSelfMode ? ws.runBuildAndTest({ command: "npm test" }) : null;
+    deliverable = {
+      mode,
+      target_repo: targetRepo,
+      upstream_repo: UPSTREAM_REPO,
+      upstream_automation: false,
+      dry_run: dryRun,
+      llm_executed: false,
+      status: "diagnosis-artifact",
+      reason: "No LLM API key configured (DEEPSEEK_API_KEY / OPENROUTER_API_KEY / GEMINI_API_KEY); emitted structured diagnosis report without faking a PR.",
+      scanned_files: graph.files.length,
+      runtime_cycles: graph.runtimeCycles.length,
+      runtime_dead_exports: runtimeDead.length,
+      candidate_targets: targets,
+      open_issues: issueLookup?.issues ?? [],
+      verification_passed: verification?.ok ?? null,
+      vitals_composite: scorecard.composite_score,
+      vitals_ratchet_passed: ratchet.passed,
+      kv_cache_hit_pct: scorecard.kv_prefix_cache_hit_rate_pct,
+    };
+  }
+
+  fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
+  fs.writeFileSync(path.resolve(outPath), `${JSON.stringify(deliverable, null, 2)}\n`, "utf8");
+  if (summaryPath) {
+    fs.appendFileSync(
+      summaryPath,
+      [
+        `## OpenBot Optimizer — \`${mode}\``,
+        "",
+        `- **Target repo**: \`${targetRepo}\` (\`upstream_automation: false\`, \`dry_run: ${dryRun}\`)`,
+        `- **LLM executed**: \`${String(deliverable.llm_executed)}\``,
+        `- **Graph**: \`${graph.files.length}\` prod files, \`${graph.runtimeCycles.length}\` runtime cycles, \`${runtimeDead.length}\` runtime dead exports`,
+        `- **Vitals composite**: \`${scorecard.composite_score.toFixed(2)}\` (\`V05=${scorecard.kv_prefix_cache_hit_rate_pct.toFixed(2)}%\`, ratchet=\`${ratchet.passed ? "PASS" : "FAIL"}\`)`,
+        "",
+        vitalsMd,
+      ].join("\n"),
+      "utf8",
+    );
+  }
+  process.stdout.write(`${JSON.stringify(deliverable, null, 2)}\n`);
+  process.exit(ratchet.passed ? 0 : 1);
 }

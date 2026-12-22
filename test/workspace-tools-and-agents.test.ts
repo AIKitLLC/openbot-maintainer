@@ -28,18 +28,21 @@ import {
   FORK_REPO,
   OPENBOT_CUSTOM_GATE_IDS,
   OSM_MCP_TOOL_NAMES,
+  SELF_MAINTAINER_REPO,
   SandboxedWorkspaceTools,
   SubtreeCooldownTracker,
   UPSTREAM_REPO,
   VITAL_GATE_IDS,
   appendLesson,
+  buildDeliverablePrBody,
   distillLesson,
   handleMcpRequest,
   resolveDeepSeekFlashConfig,
   reviewForkPr,
   runOptimizerAgent,
+  runOptimizerWithRotation,
 } from "../src/index.ts";
-import type { GateCheckResult } from "../src/index.ts";
+import type { CommandExecutionResult, GateCheckResult } from "../src/index.ts";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -316,5 +319,215 @@ test("handleMcpRequest serves all 6 osm.* inbound MCP tools", async () => {
     assert.equal(selfcheck?.result?.isError, false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("SandboxedWorkspaceTools runBuildAndTest, fetchOpenIssues, and createBranchCommitPr enforce allowlists", async () => {
+  const dir = makeTempDir("openbot-toolbelt-");
+  try {
+    const ws = new SandboxedWorkspaceTools({ repoRoot: dir });
+
+    // Disallowed command rejected
+    const badCmd = ws.runBuildAndTest({ command: "rm -rf /" });
+    assert.equal(badCmd.ok, false);
+    assert.equal(badCmd.code, "COMMAND_NOT_ALLOWED");
+
+    // Allowlisted command runs via injected runner with scrubbed env
+    const seenCmds: string[] = [];
+    const okBuild = ws.runBuildAndTest({
+      command: "npm test",
+      commandRunner: (cmd, args) => {
+        seenCmds.push(`${cmd} ${args.join(" ")}`);
+        return { exitCode: 0, stdout: "pass 14", stderr: "" };
+      },
+    });
+    assert.equal(okBuild.ok, true);
+    assert.deepEqual(seenCmds, ["npm test"]);
+
+    // Read-only fetchOpenIssues filters out PR entries
+    const issueRes = await ws.fetchOpenIssues({
+      repo: UPSTREAM_REPO,
+      limit: 5,
+      fetcher: (async () =>
+        new Response(
+          JSON.stringify([
+            { number: 12, title: "Fix tool timeout", state: "open", html_url: "https://example.invalid/12", labels: [{ name: "bug" }] },
+            { number: 13, title: "Open PR", state: "open", pull_request: { url: "https://example.invalid/13" } },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )) as typeof fetch,
+    });
+    assert.equal(issueRes.ok, true);
+    assert.equal(issueRes.issues.length, 1);
+    assert.equal(issueRes.issues[0].number, 12);
+    assert.deepEqual(issueRes.issues[0].labels, ["bug"]);
+
+    // Upstream PR creation blocked unconditionally
+    const blockedUpstream = ws.createBranchCommitPr({
+      targetRepo: UPSTREAM_REPO,
+      branchName: "auto/arcade-test",
+      title: "test",
+      summary: "blocked",
+      dryRun: false,
+    });
+    assert.equal(blockedUpstream.ok, false);
+    assert.equal(blockedUpstream.code, "UPSTREAM_WRITE_BLOCKED");
+
+    // Unsafe branch rejected
+    const badBranch = ws.createBranchCommitPr({
+      targetRepo: FORK_REPO,
+      branchName: "main",
+      title: "test",
+      summary: "blocked",
+    });
+    assert.equal(badBranch.ok, false);
+    assert.equal(badBranch.code, "INVALID_BRANCH_NAME");
+
+    // Secret in diff blocks PR
+    const syntheticKey = ["sk", "-", "A".repeat(24)].join("");
+    const blockedSecret = ws.createBranchCommitPr({
+      targetRepo: FORK_REPO,
+      branchName: "auto/arcade-secret",
+      title: "test",
+      summary: "blocked",
+      commandRunner: () => ({ exitCode: 0, stdout: `+const k = "${syntheticKey}";`, stderr: "" }),
+    });
+    assert.equal(blockedSecret.ok, false);
+    assert.equal(blockedSecret.code, "SECRET_DETECTED");
+
+    // Dry-run emits complete 7-Axis + 20-Vital PR body without mutating remotes
+    const dryPr = ws.createBranchCommitPr({
+      targetRepo: SELF_MAINTAINER_REPO,
+      branchName: "auto/arcade-self-check",
+      title: "chore: self hygiene",
+      summary: "Remove unused helper",
+      dryRun: true,
+      commandRunner: () => ({ exitCode: 0, stdout: "+export const clean = 1;", stderr: "" }),
+    });
+    assert.equal(dryPr.ok, true);
+    assert.equal(dryPr.code, "DRY_RUN_PLAN");
+    assert.ok(dryPr.prBody.includes("Seven Mandatory Axes"));
+    assert.ok(dryPr.prBody.includes("20-Vital Scorecard"));
+
+    // Live (injected runner) opens Ready PR (no --draft) on allowlisted fork
+    const calls: string[] = [];
+    const liveRunner = (cmd: string, args: readonly string[]): CommandExecutionResult => {
+      calls.push(`${cmd} ${args.join(" ")}`);
+      if (args.includes("diff") && args.includes("HEAD")) {
+        return { exitCode: 0, stdout: "+export const x = 1;", stderr: "" };
+      }
+      if (args.includes("--name-only")) {
+        return { exitCode: 0, stdout: "src/x.ts\n", stderr: "" };
+      }
+      if (cmd === "gh") {
+        assert.equal(args.includes("--draft"), false);
+        return { exitCode: 0, stdout: "https://github.com/arcade-agent/openbot/pull/42\n", stderr: "" };
+      }
+      return { exitCode: 0, stdout: "ok", stderr: "" };
+    };
+    const livePr = ws.createBranchCommitPr({
+      targetRepo: FORK_REPO,
+      branchName: "auto/arcade-clean",
+      title: "refactor: remove cycle",
+      summary: "Broke cycle cleanly",
+      dryRun: false,
+      commandRunner: liveRunner,
+    });
+    assert.equal(livePr.ok, true);
+    assert.equal(livePr.code, "PR_CREATED");
+    assert.equal(livePr.prUrl, "https://github.com/arcade-agent/openbot/pull/42");
+    assert.ok(calls.some((c) => c.startsWith("gh pr create")));
+
+    const body = buildDeliverablePrBody({ targetRepo: FORK_REPO, branchName: "auto/arcade-clean", summary: "ok" });
+    assert.ok(body.includes(FORK_REPO));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("runOptimizerWithRotation stops stagnant target after 3 failures and rotates to next target", async () => {
+  const dir = makeTempDir("openbot-rot-");
+  try {
+    spawnSync("git", ["-C", dir, "init", "-q"]);
+    spawnSync("git", ["-C", dir, "config", "user.email", "test@example.invalid"]);
+    spawnSync("git", ["-C", dir, "config", "user.name", "Test"]);
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "src/a.ts"), "export const a = 1;\n");
+    spawnSync("git", ["-C", dir, "add", "."]);
+    spawnSync("git", ["-C", dir, "commit", "-q", "-m", "init"]);
+
+    const ws = new SandboxedWorkspaceTools({ repoRoot: dir });
+    const cooldown = new SubtreeCooldownTracker(60_000);
+    let llmCalls = 0;
+
+    const rotation = await runOptimizerWithRotation({
+      targets: [
+        { taskId: "stuck-1", modulePrefix: "src/stuck", goal: "Will stagnate" },
+        { taskId: "good-2", modulePrefix: "src/good", goal: "Will succeed" },
+      ],
+      cooldown,
+      systemInstructions: "Follow minimal TS rules.",
+      maxTurnsPerTarget: 10,
+      maxStagnantAttempts: 3,
+      requireTurn1BlastRadius: false,
+      workspace: ws,
+      llm: {
+        async complete(req) {
+          llmCalls += 1;
+          if (req.user.includes("stuck-1")) {
+            return {
+              provider: "mock",
+              model: "mock",
+              status: 200,
+              attempts: 1,
+              text: JSON.stringify({ thought: "bad", actions: [{ tool: "edit_file", args: { path: "src/missing.ts", search: "x", replace: "y" } }] }),
+            };
+          }
+          return {
+            provider: "mock",
+            model: "mock",
+            status: 200,
+            attempts: 1,
+            text: JSON.stringify({ thought: "ok", actions: [{ tool: "finish", args: { summary: "Fixed second target cleanly" } }] }),
+          };
+        },
+      },
+    });
+
+    assert.equal(rotation.deliverableProduced, true);
+    assert.equal(rotation.selectedTarget?.taskId, "good-2");
+    assert.equal(rotation.diagnoses.length, 2);
+    assert.equal(rotation.diagnoses[0].stoppedByStagnation, true);
+    assert.equal(rotation.diagnoses[0].stagnantAttempts, 3);
+    assert.equal(rotation.diagnoses[0].turnsUsed, 3);
+    assert.equal(cooldown.isCoolingDown("src/stuck"), true);
+    assert.equal(llmCalls, 4);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("optimizer-agent CLI runs dogfood-self mode and passes Vitals Ratchet", () => {
+  const dir = makeTempDir("openbot-dogfood-cli-");
+  try {
+    const outPath = path.join(dir, "dogfood-self.json");
+    const env = { ...process.env };
+    delete env.DEEPSEEK_API_KEY;
+    delete env.OPENROUTER_API_KEY;
+    delete env.GEMINI_API_KEY;
+    const res = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "src/optimizer-agent.ts", "--mode", "dogfood-self", "--target-dir", dir, "--dry-run", "true", "--out", outPath],
+      { cwd: path.resolve(import.meta.dirname, ".."), env, encoding: "utf8", timeout: 30_000 },
+    );
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    const report = JSON.parse(fs.readFileSync(outPath, "utf8")) as Record<string, unknown>;
+    assert.equal(report.mode, "dogfood-self");
+    assert.equal(report.target_repo, SELF_MAINTAINER_REPO);
+    assert.equal(report.upstream_automation, false);
+    assert.equal(report.vitals_ratchet_passed, true);
+    assert.ok(Number(report.kv_cache_hit_pct) >= 95.0);
+  } finally {
+    fs.rmSync(dir, { force: true, recursive: true });
   }
 });
